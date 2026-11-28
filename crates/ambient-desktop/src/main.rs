@@ -299,7 +299,6 @@ struct App {
     /// Writing with nothing else in view: the panels are away and the title is small.
     focus: bool,
     /// The right panel shows this note's settings, not its links.
-    note_panel: bool,
     /// Groups the owner has folded in the list. Kept in `folds` on this computer.
     folded: BTreeSet<String>,
     /// Notes held at the top of the list. A local bookmark, never sent.
@@ -800,7 +799,6 @@ enum Message {
     /// Show or close the Tasks note over the Tasks tab.
     ToggleTasksNote,
     /// The icon at the top of the right panel: this note's settings, or its links.
-    ToggleNoteSettings,
     /// The pointer went onto (true) or off (false) a note's row.
     RowHover(String, bool),
     /// The delete button on a note's row.
@@ -1358,7 +1356,6 @@ impl App {
             task_search: false,
             chat_search: false,
             focus: false,
-            note_panel: false,
             hover_row: None,
             send_part: None,
             orders: BTreeMap::new(),
@@ -2833,7 +2830,6 @@ impl App {
                 Task::none()
             }
             Message::ShowLinks => {
-                self.note_panel = false;
                 self.show_context = true;
                 self.context_shut = false;
                 Task::none()
@@ -3007,12 +3003,6 @@ impl App {
             }
             Message::ToggleTasksNote => {
                 self.tasks_note_open = !self.tasks_note_open;
-                Task::none()
-            }
-            Message::ToggleNoteSettings => {
-                self.note_panel = !self.note_panel;
-                self.show_context = true;
-                self.context_shut = false;
                 Task::none()
             }
             Message::RowHover(id, over) => {
@@ -9885,8 +9875,7 @@ impl App {
     }
 
     fn context_pane(&self) -> Element<'_, Message> {
-        let ink = self.ink();
-        let mut block = column![self.panel_header()]
+        let block = column![self.panel_header()]
             .spacing(14)
             .padding(iced::Padding {
                 top: 18.0,
@@ -9896,28 +9885,7 @@ impl App {
             })
             .width(Fill)
             .height(Fill);
-        if self.note_panel {
-            return container(self.note_settings(block))
-                .width(CONTEXT_WIDTH)
-                .height(Fill)
-                .style(surface_pane)
-                .into();
-        }
-        if self.cached_backlinks.is_empty() && self.links_to.is_empty() {
-            block = block.push(
-                text("Notes this one links to, and notes that link here, gather in this panel. Link with [[. Tags under the title make groups: Novel/Part 1 is a group inside Novel.")
-                    .size(13)
-                    .color(ink.muted)
-                    .line_height(1.4),
-            );
-        }
-        if !self.links_to.is_empty() {
-            block = block.push(self.link_section("Links to", &self.links_to));
-        }
-        if !self.cached_backlinks.is_empty() {
-            block = block.push(self.link_section("Linked from", &self.cached_backlinks));
-        }
-        container(block)
+        container(self.note_settings(block))
             .width(CONTEXT_WIDTH)
             .height(Fill)
             .style(surface_pane)
@@ -9929,25 +9897,8 @@ impl App {
     fn panel_header(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let mut head = row![
-            text(if self.note_panel {
-                "This note"
-            } else {
-                "Links"
-            })
-            .font(serif())
-            .size(22)
-            .color(ink.text),
+            text("This note").font(serif()).size(22).color(ink.text),
             space().width(Fill),
-            panel_icon(
-                mini_handle(Mini::Gear, self.is_dark()),
-                if self.note_panel {
-                    "Links and backlinks"
-                } else {
-                    "Note settings"
-                },
-                Message::ToggleNoteSettings,
-                self.note_panel,
-            ),
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center);
@@ -9956,6 +9907,28 @@ impl App {
             head = head.push(ghost_label("Close", Message::ToggleContext));
         }
         column![head, hairline(),].spacing(12).into()
+    }
+
+    /// The notes this one links to and the notes that link here, in the panel of this note. With
+    /// none of either, a line that says how to make one.
+    fn note_links(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let mut links = column![].spacing(10).width(Fill);
+        if self.cached_backlinks.is_empty() && self.links_to.is_empty() {
+            links = links.push(
+                text("Notes this one links to, and notes that link here, gather in this panel. Link with [[. Tags under the title make groups: Novel/Part 1 is a group inside Novel.")
+                    .size(13)
+                    .color(ink.muted)
+                    .line_height(1.4),
+            );
+        }
+        if !self.links_to.is_empty() {
+            links = links.push(self.link_section("Links to", &self.links_to));
+        }
+        if !self.cached_backlinks.is_empty() {
+            links = links.push(self.link_section("Linked from", &self.cached_backlinks));
+        }
+        links.into()
     }
 
     /// A small heading with a count, and one button per note under it.
@@ -10022,6 +9995,8 @@ impl App {
             block = block.push(facts);
         }
         block = block.push(self.props_picker());
+        block = block.push(hairline());
+        block = block.push(self.note_links());
         let has_words = saved || !self.body.text().is_empty() || !self.title_text.is_empty();
         if has_words || saved || self.editor_dirty() {
             block = block.push(hairline());
@@ -12042,7 +12017,6 @@ impl App {
         self.focus = false;
         self.slide_bar.jump(true);
         self.slide_panels.jump(true);
-        self.note_panel = false;
         self.catalog.clear();
         self.notes.clear();
         self.tasks.clear();
@@ -18978,8 +18952,6 @@ mod app_tests {
                 drop(app.view());
                 let _ = app.update(Message::ToggleContext);
                 drop(app.view());
-                let _ = app.update(Message::ToggleNoteSettings);
-                drop(app.view());
                 let _ = app.update(Message::ToggleTaskCite);
                 let _ = app.update(Message::ToggleAddMenu);
                 drop(app.view());
@@ -19422,7 +19394,6 @@ mod app_tests {
         assert_eq!(app.note_fact("link").as_deref(), Some("https://a.org"));
         assert_eq!(app.note_fact("nonsense"), None);
         let _ = app.update(Message::ToggleContext);
-        let _ = app.update(Message::ToggleNoteSettings);
         let _ = app.update(Message::ToggleProps);
         assert!(app.props_open);
         drop(app.view());
@@ -20516,7 +20487,6 @@ mod app_tests {
         let _ = app.update(Message::Select(id.clone()));
         assert_eq!(app.selected.as_deref(), Some(id.as_str()));
         // The panel on the right offers it, and the list is the three, newest first.
-        let _ = app.update(Message::ToggleNoteSettings);
         drop(app.view());
         let _ = app.update(Message::ToggleHistory);
         assert!(app.history_open);
@@ -20658,22 +20628,21 @@ mod app_tests {
     }
 
     #[test]
-    fn the_settings_icon_switches_the_right_panel_and_back() {
+    fn the_right_panel_is_one_panel_with_the_notes_facts_and_its_links() {
         let _turn = one_at_a_time();
         let dir = folder("note-settings");
         let mut app = open_app(&dir);
         wide(&mut app);
         let _ = app.update(Message::TitleChanged("A note".to_owned()));
-        assert!(!app.note_panel, "links and backlinks are the default");
+        // With no links the panel says how to make one. With some, they are listed in it.
         drop(app.view());
-        let _ = app.update(Message::ToggleNoteSettings);
-        assert!(
-            app.note_panel && app.show_context,
-            "the panel opens on settings"
-        );
+        app.links_to = vec![("b".to_owned(), "Beta".to_owned())];
+        app.cached_backlinks = vec![("c".to_owned(), "Gamma".to_owned())];
         drop(app.view());
-        let _ = app.update(Message::ToggleNoteSettings);
-        assert!(!app.note_panel);
+        // A press on the count of links opens the panel, which is the same panel.
+        app.show_context = false;
+        let _ = app.update(Message::ShowLinks);
+        assert!(app.show_context);
         drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
     }

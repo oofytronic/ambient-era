@@ -387,7 +387,6 @@ fn every_screen_lays_out_and_draws_at_every_width() {
         }));
         screen.draw(&app, size);
         let _ = app.update(Message::ToggleGraph);
-        let _ = app.update(Message::ToggleNoteSettings);
         let _ = app.update(Message::ToggleProps);
         screen.draw(&app, size);
     }

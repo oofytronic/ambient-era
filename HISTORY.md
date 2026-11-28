@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-03 — the right panel of a note is one panel
+
+The links and the note's settings are in one panel, This note, with the facts first, then the links to and from it, then the actions. The gear that switched between two views is removed. Nothing but the layout changed.
+
 ## 2026-12-03 — the chat message box is one box, and the plus is a menu
 
 The message field and the buttons beside it are inside one rounded box. The plus opens a menu with Add a file and Cite a note, so the separate cite button is gone. Nothing but the layout changed.

@@ -70,4 +70,4 @@ Dates are `dates.rs`, a due moment is `due.rs`, the time zone is `zone.rs`, and 
 
 ## First things to look at in the window
 
-The owner has not seen, or has only just seen, the following: the note settings panel and its gear, the hover delete, the Tasks note card, Send in the selection pill, tag suggestions, scrollbar room, the wheel step, the focus-mode panel slide (the panels squeeze rather than slide), the group list with its fold handles, `Links to`, and the graph.
+The owner has not seen, or has only just seen, the following: the note's right panel, the hover delete, the Tasks note card, Send in the selection pill, tag suggestions, scrollbar room, the wheel step, the focus-mode panel slide (the panels squeeze rather than slide), the group list with its fold handles, `Links to`, and the graph.
