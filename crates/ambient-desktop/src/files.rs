@@ -73,6 +73,22 @@ pub(super) fn store_for_note(root: &Path, source: &Path) -> Result<String, Strin
     }
 }
 
+/// Keeps a picture pasted from the clipboard in the notebook, and returns the markdown that
+/// points at it. Only a PNG is kept. A file is never replaced, and the name cannot be chosen by
+/// whoever made the picture.
+pub(super) fn store_pasted_image(root: &Path, bytes: &[u8]) -> Result<String, String> {
+    if !ambient_cli::is_png(bytes) {
+        return Err("The clipboard has no picture this can keep.".to_owned());
+    }
+    let id = fresh_id()?;
+    let dir = root.join("note-files");
+    std::fs::create_dir_all(&dir).map_err(|_| "Could not save the picture.".to_owned())?;
+    let file_name = format!("{id}-screenshot.png");
+    let dest = dir.join(&file_name);
+    std::fs::write(&dest, bytes).map_err(|_| "Could not save the picture.".to_owned())?;
+    Ok(format!("![screenshot](note-files/{file_name})"))
+}
+
 pub(super) fn pieces(root: &Path, conversation: &str, text: &str) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -327,6 +343,34 @@ fn fresh_id() -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pasted_picture_is_kept_as_a_png_with_a_name_of_its_own() {
+        use super::store_pasted_image;
+        let root = std::env::temp_dir().join(format!("ambient-paste-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nrest of the picture".to_vec();
+        let first = store_pasted_image(&root, &png).expect("kept");
+        let second = store_pasted_image(&root, &png).expect("kept again");
+        assert!(
+            first.starts_with("![screenshot](note-files/") && first.ends_with("-screenshot.png)"),
+            "{first}"
+        );
+        assert_ne!(first, second, "a file is never replaced");
+        let name = first
+            .trim_start_matches("![screenshot](")
+            .trim_end_matches(')');
+        assert_eq!(std::fs::read(root.join(name)).expect("file"), png);
+        // What is not a PNG is not kept, and an empty or short clipboard is not a picture.
+        assert!(store_pasted_image(&root, b"<html>not a picture</html>").is_err());
+        assert!(store_pasted_image(&root, b"").is_err());
+        assert!(store_pasted_image(&root, b"\x89PNG\r\n\x1a\n").is_err());
+        let kept = std::fs::read_dir(root.join("note-files"))
+            .expect("dir")
+            .count();
+        assert_eq!(kept, 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     use super::{NoteMedia, Piece, note_media, pieces, store, store_for_note};
 
     fn scratch() -> std::path::PathBuf {

@@ -34,6 +34,7 @@ mod habits;
 mod lane;
 mod markdown;
 mod profile;
+mod table;
 mod taskmeta;
 mod zone;
 
@@ -539,6 +540,8 @@ enum Message {
         back: bool,
     },
     PasteNote,
+    /// The picture on the clipboard, if there was one, as PNG bytes.
+    PastedImage(Option<Vec<u8>>),
     Pasted(Option<String>),
     ClearSelect,
     ToggleRead,
@@ -645,6 +648,8 @@ enum Message {
     GraphCamera(GraphCam),
     ToggleProp(&'static str),
     ToggleProps,
+    /// Do something to the table the caret is in.
+    TableOp(table::Op),
     CyclePriority {
         id: String,
         line: usize,
@@ -1529,7 +1534,17 @@ impl App {
                 }
                 Task::none()
             }
+            Message::TableOp(op) => self.table_op(op),
             Message::ShiftItems { back } => {
+                // In a table, Tab is the next cell. Everywhere else it moves a list item.
+                let op = if back {
+                    table::Op::Prev
+                } else {
+                    table::Op::Next
+                };
+                if markdown::in_table(&self.body.text(), &self.body.cursor()) {
+                    return self.table_op(op);
+                }
                 match markdown::shift_items(&self.body.text(), &self.body.cursor(), back) {
                     Some(change) => {
                         self.drag_from = None;
@@ -2078,6 +2093,33 @@ impl App {
                     app.body.text() != before
                 });
                 self.note_follow(true)
+            }
+            // Nothing to paste as words. In a note it may be a picture, such as a screenshot.
+            Message::Pasted(_) if self.screen == Screen::Notes && self.editing_note() => {
+                Task::perform(
+                    async {
+                        let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                        std::thread::spawn(move || {
+                            let _ = sender.send(ambient_cli::host().clipboard_image());
+                        });
+                        receiver.await.unwrap_or(None)
+                    },
+                    Message::PastedImage,
+                )
+            }
+            Message::PastedImage(Some(bytes)) => {
+                match files::store_pasted_image(&self.dir, &bytes) {
+                    Ok(markdown) => {
+                        self.insert_note_markdown(&markdown);
+                        self.say("Pasted the picture into the note on this computer.");
+                    }
+                    Err(err) => self.say(&err),
+                }
+                self.note_follow(true)
+            }
+            Message::PastedImage(None) => {
+                self.say("Nothing on the clipboard to paste.");
+                Task::none()
             }
             // A paste that was handled elsewhere, and a frame of a slide: handling them redraws.
             Message::Pasted(_) | Message::SlideTick | Message::FieldDone => Task::none(),
@@ -5794,6 +5836,13 @@ impl App {
                 Message::ExportNote(export::Kind::Page),
             ));
         }
+        if self.editing_note() && markdown::in_table(&self.body.text(), &self.body.cursor()) {
+            actions.extend(
+                TABLE_ACTIONS
+                    .iter()
+                    .map(|(label, hint, op)| (*label, *hint, Message::TableOp(*op))),
+            );
+        }
         if let Some(group) = &self.tag {
             actions.push((
                 "Rename or merge this group",
@@ -8773,11 +8822,17 @@ impl App {
         for item in found {
             match item {
                 files::NoteMedia::Picture(path) => {
+                    // Pressing a picture opens it in the program the system uses for pictures.
                     row = row.push(
-                        iced_image::Image::new(iced_image::Handle::from_path(path))
-                            .content_fit(iced::ContentFit::Contain)
-                            .height(140)
-                            .width(180),
+                        button(
+                            iced_image::Image::new(iced_image::Handle::from_path(path.clone()))
+                                .content_fit(iced::ContentFit::Contain)
+                                .height(140)
+                                .width(180),
+                        )
+                        .padding(0)
+                        .on_press(Message::OpenPath(path))
+                        .style(ghost_style),
                     );
                 }
                 files::NoteMedia::Video(path, name) => {
@@ -8912,19 +8967,7 @@ impl App {
         }
         match files::store_for_note(&self.dir, &path) {
             Ok(markdown) => {
-                let insert = if self.body.text().is_empty() || self.body.text().ends_with('\n') {
-                    markdown
-                } else {
-                    format!("\n{markdown}")
-                };
-                self.revise(Burst::Break, |app| {
-                    let before = app.body.text();
-                    app.body
-                        .perform(&text_editor::Action::Edit(text_editor::Edit::Paste(
-                            Arc::new(insert),
-                        )));
-                    app.body.text() != before
-                });
+                self.insert_note_markdown(&markdown);
                 self.screen = Screen::Notes;
                 self.sheet = Sheet::None;
                 self.detail = true;
@@ -8932,6 +8975,45 @@ impl App {
             }
             Err(err) => self.message = err,
         }
+    }
+
+    /// Put a line of markdown, a picture or a file, at the caret. A line of its own: it starts on
+    /// a new line unless the caret is at the start of one.
+    /// Change the table the caret is in. Nothing happens when it is not in one.
+    fn table_op(&mut self, op: table::Op) -> Task<Message> {
+        let Some(change) = markdown::table_change(&self.body.text(), &self.body.cursor(), op)
+        else {
+            return Task::none();
+        };
+        self.drag_from = None;
+        self.apply_change(change);
+        self.note_follow(true)
+    }
+
+    fn insert_note_markdown(&mut self, markdown: &str) {
+        let before_caret = {
+            let text = self.body.text();
+            let cursor = self.body.cursor().position;
+            text.split('\n')
+                .nth(cursor.line)
+                .map_or("", |line| line)
+                .chars()
+                .take(cursor.column)
+                .collect::<String>()
+        };
+        let insert = if before_caret.is_empty() {
+            markdown.to_owned()
+        } else {
+            format!("\n{markdown}")
+        };
+        self.revise(Burst::Break, |app| {
+            let before = app.body.text();
+            app.body
+                .perform(&text_editor::Action::Edit(text_editor::Edit::Paste(
+                    Arc::new(insert),
+                )));
+            app.body.text() != before
+        });
     }
 
     fn pick_file(&mut self) -> Task<Message> {
@@ -14329,6 +14411,19 @@ fn snoozed(current: Option<due::Due>, to: SnoozeTo, today: dates::Date, minutes:
 /// The note the habits are written in.
 const HABITS_NOTE: &str = "Habits";
 
+/// What the palette offers while the caret is in a table.
+const TABLE_ACTIONS: [(&str, &str, table::Op); 5] = [
+    ("Table: line up the columns", "Tidy", table::Op::Tidy),
+    (
+        "Table: add a column",
+        "After this one",
+        table::Op::AddColumn,
+    ),
+    ("Table: delete this column", "", table::Op::DeleteColumn),
+    ("Table: add a row", "Below this one", table::Op::AddRow),
+    ("Table: delete this row", "", table::Op::DeleteRow),
+];
+
 /// The tag that makes a note a template.
 const TEMPLATES: &str = "Templates";
 
@@ -15755,6 +15850,7 @@ fn binding(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>
         }
         (Some("p" | "P"), true, false) => Some(text_editor::Binding::Custom(Message::PaletteOpen)),
         (Some("j" | "J"), true, false) => Some(text_editor::Binding::Custom(Message::CaptureOpen)),
+        (Some("v" | "V"), true, false) => Some(text_editor::Binding::Custom(Message::PasteNote)),
         (Some("s"), true, _) => Some(text_editor::Binding::Custom(Message::Save)),
         (Some("n"), true, _) => Some(text_editor::Binding::Custom(Message::NewNote)),
         (Some("c"), true, _) => Some(text_editor::Binding::Custom(Message::CopyNote)),
@@ -18965,6 +19061,135 @@ mod app_tests {
         let _ = app.update(Message::ExportNote(super::export::Kind::Markdown));
         let note = std::fs::read_to_string(dir.join("export/My-Plan.md")).expect("note");
         assert_eq!(note, "# My Plan\n");
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_picture_pasted_into_a_note_is_kept_and_cited_on_a_line_of_its_own() {
+        let _turn = one_at_a_time();
+        let dir = folder("paste-picture");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let png: Vec<u8> = b"\x89PNG\r\n\x1a\nthe picture".to_vec();
+        app.body.load("first line");
+        app.body.place(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position {
+                line: 0,
+                column: 10,
+            },
+            selection: None,
+        });
+        let _ = app.update(Message::PastedImage(Some(png.clone())));
+        let text = app.body.text();
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("first line"));
+        let cite = lines.next().expect("the picture is on its own line");
+        assert!(cite.starts_with("![screenshot](note-files/"), "{text}");
+        let name = cite
+            .trim_start_matches("![screenshot](")
+            .trim_end_matches(')');
+        assert_eq!(std::fs::read(dir.join(name)).expect("kept"), png);
+        assert!(
+            app.message.contains("Pasted the picture"),
+            "{}",
+            app.message
+        );
+        // At the start of a line it goes there, with no blank line before it.
+        app.body.load("");
+        let _ = app.update(Message::PastedImage(Some(png)));
+        assert!(
+            app.body.text().starts_with("![screenshot]"),
+            "{}",
+            app.body.text()
+        );
+        // A clipboard with no picture, or bytes that are not one, change nothing.
+        let before = app.body.text();
+        let _ = app.update(Message::PastedImage(None));
+        let _ = app.update(Message::PastedImage(Some(b"not a picture".to_vec())));
+        assert_eq!(app.body.text(), before);
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tab_and_enter_move_through_a_table_and_the_columns_are_lined_up_on_request() {
+        let _turn = one_at_a_time();
+        let dir = folder("table-keys");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let put = |app: &mut App, text: &str, line: usize, column: usize| {
+            app.body.load(text);
+            app.body.place(iced::widget::text_editor::Cursor {
+                position: iced::widget::text_editor::Position { line, column },
+                selection: None,
+            });
+        };
+        let table = "| name | qty |\n| --- | --- |\n| apple | 3 |";
+        // Tab in a table is the next cell, and the table is lined up on the way.
+        put(&mut app, table, 0, 3);
+        let _ = app.update(Message::ShiftItems { back: false });
+        assert_eq!(
+            app.body.text().lines().next(),
+            Some("| name  | qty |"),
+            "{}",
+            app.body.text()
+        );
+        assert_eq!(app.body.cursor().position.line, 0);
+        // From the last cell, on to a new row.
+        put(&mut app, table, 2, 12);
+        let _ = app.update(Message::ShiftItems { back: false });
+        assert_eq!(app.body.text().lines().count(), 4, "{}", app.body.text());
+        assert_eq!(app.body.cursor().position.line, 3);
+        // Shift and Tab goes back.
+        put(&mut app, table, 2, 3);
+        let _ = app.update(Message::ShiftItems { back: true });
+        assert_eq!(
+            app.body.cursor().position.line,
+            0,
+            "over the dashes, to the head"
+        );
+        // Enter is a new row under this one, and from an empty row it is the way out.
+        put(&mut app, table, 2, 4);
+        let _ = app.update(Message::BodyEdited(
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Enter),
+        ));
+        assert_eq!(app.body.text().lines().count(), 4, "{}", app.body.text());
+        assert_eq!(app.body.cursor().position.line, 3);
+        let _ = app.update(Message::BodyEdited(
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Enter),
+        ));
+        let after = app.body.text();
+        assert_eq!(
+            after.split('\n').count(),
+            4,
+            "the empty row became the blank line: {after:?}"
+        );
+        assert_eq!(after.split('\n').next_back(), Some(""));
+        // The palette offers the table actions only in a table, and Tab elsewhere is a list item.
+        put(&mut app, table, 2, 3);
+        let _ = app.update(Message::PaletteOpen);
+        let _ = app.update(Message::PaletteQuery("table".to_owned()));
+        assert_eq!(app.palette_rows().len(), 5);
+        let _ = app.update(Message::CloseOverlays);
+        let _ = app.update(Message::TableOp(super::table::Op::AddColumn));
+        assert_eq!(
+            app.body.text().lines().next(),
+            Some("| name  |     | qty |"),
+            "{}",
+            app.body.text()
+        );
+        put(&mut app, "- item\n- another", 1, 3);
+        let _ = app.update(Message::PaletteOpen);
+        let _ = app.update(Message::PaletteQuery("table".to_owned()));
+        assert!(app.palette_rows().is_empty());
+        let _ = app.update(Message::CloseOverlays);
+        let _ = app.update(Message::ShiftItems { back: false });
+        assert!(
+            app.body.text().contains("  - another"),
+            "{}",
+            app.body.text()
+        );
         drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
     }

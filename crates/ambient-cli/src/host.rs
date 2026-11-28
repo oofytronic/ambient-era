@@ -74,6 +74,32 @@ pub trait Host: Send + Sync {
     /// Returns a short sentence a person can read when no file was chosen, or no way to ask
     /// exists.
     fn choose_file(&self) -> Result<PathBuf, String>;
+
+    /// A picture on the clipboard, as PNG bytes, such as a screenshot. `None` when there is none,
+    /// or this host cannot read one. A host that cannot is not wrong: the caller says so.
+    fn clipboard_image(&self) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// The most a pasted picture may be.
+const MAX_PASTED_IMAGE: usize = 32 * 1024 * 1024;
+
+/// Whether these bytes are a PNG of a size worth keeping.
+#[must_use]
+pub fn is_png(bytes: &[u8]) -> bool {
+    bytes.len() > 8 && bytes.len() <= MAX_PASTED_IMAGE && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+}
+
+/// What a program prints, when it starts, succeeds, and prints a PNG.
+fn png_from(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    let output = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    (output.status.success() && is_png(&output.stdout)).then_some(output.stdout)
 }
 
 static HOST: OnceLock<Box<dyn Host>> = OnceLock::new();
@@ -273,6 +299,16 @@ impl Host for UnixHost {
         }
         Err("No file chooser is installed. Drop the file onto the window.".to_owned())
     }
+
+    fn clipboard_image(&self) -> Option<Vec<u8>> {
+        // Wayland first, then X. Neither is a program this one depends on.
+        png_from("wl-paste", &["--no-newline", "--type", "image/png"]).or_else(|| {
+            png_from(
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-o"],
+            )
+        })
+    }
 }
 
 /// macOS. Written from the system's documented behavior and not yet run on a Mac.
@@ -395,6 +431,17 @@ pub fn loopback_store_dir(host: &dyn Host) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_png_of_a_sensible_size_is_a_picture() {
+        assert!(super::is_png(b"\x89PNG\r\n\x1a\nbody"));
+        assert!(!super::is_png(b"\x89PNG\r\n\x1a\n"));
+        assert!(!super::is_png(b"GIF89a plenty of bytes"));
+        assert!(!super::is_png(b""));
+        let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+        big.resize(33 * 1024 * 1024, 0);
+        assert!(!super::is_png(&big));
+    }
+
     use super::*;
 
     #[test]

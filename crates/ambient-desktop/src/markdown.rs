@@ -106,6 +106,10 @@ enum Face {
     Due,
     /// A task's `!1`, `!2`, or `!3`.
     Priority(u8),
+    /// The words in a table row. A table is drawn in a fixed-width font, so its columns line up.
+    Table,
+    /// A bar, or a row of dashes, in a table.
+    TableBar,
 }
 
 const STRONG: u8 = 1;
@@ -118,6 +122,21 @@ const MISSING: u8 = 16;
 struct Mark {
     face: Face,
     flags: u8,
+}
+
+/// The words in a table row, and its bars.
+fn table_text() -> Mark {
+    Mark {
+        face: Face::Table,
+        flags: 0,
+    }
+}
+
+fn table_bar() -> Mark {
+    Mark {
+        face: Face::TableBar,
+        flags: 0,
+    }
 }
 
 fn text_mark() -> Mark {
@@ -235,7 +254,15 @@ impl Highlighter for Live {
         } else {
             incoming
         };
-        let (spans, outgoing) = paint_in(line, incoming, at_start);
+        let (mut spans, outgoing) = paint_in(line, incoming, at_start);
+        if is_table_line(line) {
+            // Everything in a table row is in the fixed-width font, marks included.
+            for (_, mark) in &mut spans {
+                if mark.face == Face::Marker {
+                    mark.face = Face::TableBar;
+                }
+            }
+        }
         let next = self.at.saturating_add(1);
         if self.carry.len() == next {
             self.carry.push(outgoing);
@@ -873,6 +900,21 @@ fn mark_format(mark: &Mark, theme: &Theme) -> highlighter::Format<Font> {
             font: Some(Font::MONOSPACE),
         };
     }
+    if matches!(mark.face, Face::Table | Face::TableBar) {
+        let color = if mark.flags & STRIKE != 0 {
+            Some(struck)
+        } else if mark.flags & HIGH != 0 {
+            Some(gold)
+        } else if mark.face == Face::TableBar {
+            Some(marker)
+        } else {
+            None
+        };
+        return highlighter::Format {
+            color,
+            font: Some(Font::MONOSPACE),
+        };
+    }
     let mut color = match mark.face {
         Face::Marker | Face::Meta | Face::Due => Some(marker),
         Face::Link | Face::Image | Face::Check | Face::Quote => Some(accent),
@@ -881,7 +923,7 @@ fn mark_format(mark: &Mark, theme: &Theme) -> highlighter::Format<Font> {
         } else {
             marker
         }),
-        Face::Text | Face::Heading(_) => None,
+        Face::Text | Face::Heading(_) | Face::Table | Face::TableBar => None,
         Face::Checked => Some(done),
         Face::Callout(kind) => Some(callout_color(kind, dark)),
         Face::Code | Face::Math => Some(code),
@@ -1065,7 +1107,7 @@ fn paint_in(line: &str, carry: Carry, at_start: bool) -> (Vec<(Range<usize>, Mar
     }
     if is_table_rule(line) {
         let mut spans = Vec::new();
-        push_span(&mut spans, 0, line.len(), marker());
+        push_span(&mut spans, 0, line.len(), table_bar());
         return (spans, Carry::default());
     }
     if is_table_line(line) {
@@ -1243,15 +1285,15 @@ fn paint_table(line: &str, mut carry: Carry) -> (Vec<(Range<usize>, Mark)>, Carr
             continue;
         }
         if start < index {
-            let (inner, next) = paint_inline(line, start, index, carry, text_mark());
+            let (inner, next) = paint_inline(line, start, index, carry, table_text());
             spans.extend(inner);
             carry = next;
         }
-        push_span(&mut spans, index, index.saturating_add(1), marker());
+        push_span(&mut spans, index, index.saturating_add(1), table_bar());
         start = index.saturating_add(1);
     }
     if start < line.len() {
-        let (inner, next) = paint_inline(line, start, line.len(), carry, text_mark());
+        let (inner, next) = paint_inline(line, start, line.len(), carry, table_text());
         spans.extend(inner);
         carry = next;
     }
@@ -2878,7 +2920,34 @@ pub(super) fn format_change(text: &str, cursor: text_editor::Cursor, kind: Forma
 /// Enter in a list, a task, or a quote starts the next line with the same marker. On an empty
 /// item it ends the list instead, or steps out one level if the item is nested, so pressing
 /// Enter twice finishes a list. A fence, math block, or frontmatter is left alone.
+/// Do `op` to the table the caret is in, as a change to the text. `None` when it is not in one.
+pub(super) fn table_change(
+    text: &str,
+    cursor: &text_editor::Cursor,
+    op: crate::table::Op,
+) -> Option<Change> {
+    let caret = pos_byte(text, cursor.position);
+    let edit = crate::table::edit(text, caret, op)?;
+    Some(rewrite(
+        text,
+        edit.from,
+        edit.to,
+        &edit.insert,
+        edit.caret,
+        None,
+    ))
+}
+
+/// Whether the caret is in a table.
+pub(super) fn in_table(text: &str, cursor: &text_editor::Cursor) -> bool {
+    crate::table::in_table(text, pos_byte(text, cursor.position))
+}
+
 pub(super) fn continue_enter(text: &str, cursor: text_editor::Cursor) -> Option<Change> {
+    // In a table, Enter is a new row, or the way out of it.
+    if let Some(change) = table_change(text, &cursor, crate::table::Op::Enter) {
+        return Some(change);
+    }
     continue_enter_inner(text, cursor).map(|change| renumbered(text, change))
 }
 
@@ -3886,6 +3955,7 @@ fn spell_face(face: Face) -> bool {
     matches!(
         face,
         Face::Text
+            | Face::Table
             | Face::Heading(_)
             | Face::Quote
             | Face::Check
@@ -5030,8 +5100,13 @@ fn look_of(mark: Mark, dark: bool) -> Look {
         });
         return look;
     }
+    if matches!(mark.face, Face::Table | Face::TableBar) {
+        look.font = Font::MONOSPACE;
+        look.color = (mark.face == Face::TableBar).then_some(marker);
+        return look;
+    }
     look.color = match mark.face {
-        Face::Text => None,
+        Face::Text | Face::Table | Face::TableBar => None,
         Face::Marker | Face::Meta | Face::Due => Some(marker),
         Face::Link | Face::Image | Face::Check | Face::Quote => Some(accent),
         Face::Wiki => Some(if mark.flags & MISSING == 0 {
@@ -5188,6 +5263,12 @@ fn pieces_ready(
     }
     if cursor < limit {
         push_slice(&mut out, line, cursor, limit, base, plain);
+    }
+    // A table is in a fixed-width font all through, so that its columns line up.
+    if is_table_line(line) {
+        for piece in &mut out {
+            piece.look.font = Font::MONOSPACE;
+        }
     }
     out
 }
@@ -6197,6 +6278,9 @@ fn line_face(line: &str) -> (Font, f32) {
         let font = if level <= 2 { serif() } else { sans_bold() };
         return (font, heading_px(level));
     }
+    if is_table_line(line) {
+        return (Font::MONOSPACE, BODY);
+    }
     (sans(), BODY)
 }
 
@@ -7118,8 +7202,8 @@ impl<'a> From<Fitted<'a>> for Element<'a, Message> {
 mod tests {
     use super::{
         Carry, EM, Face, HIGH, Mark, STRIKE, STRONG, add_subtask, check_mark, code_mark, em,
-        heading_mark, marker, math_mark, paint, set_task_line, strike_mark, strong, task_lines,
-        wrap_by,
+        heading_mark, marker, math_mark, paint, set_task_line, strike_mark, strong, table_bar,
+        task_lines, wrap_by,
     };
 
     #[test]
@@ -8152,12 +8236,20 @@ mod tests {
 
         let table = "| a | **b** |";
         let (spans, _) = paint(table, Carry::default());
-        assert!(hit(&spans, table, "b", strong()));
-        assert!(hit(&spans, table, "|", marker()));
+        assert!(hit(
+            &spans,
+            table,
+            "b",
+            Mark {
+                face: Face::Table,
+                flags: STRONG
+            }
+        ));
+        assert!(hit(&spans, table, "|", table_bar()));
 
         let rule = "| --- | :---: |";
         let (spans, _) = paint(rule, Carry::default());
-        assert!(hit(&spans, rule, rule, marker()));
+        assert!(hit(&spans, rule, rule, table_bar()));
 
         let note = "> [!note] Hello";
         let (spans, _) = paint(note, Carry::default());
@@ -8447,8 +8539,16 @@ mod tests {
                 flags: 0,
             },
         );
-        expect(&lines, "| a | **b** |", "b", strong());
-        expect(&lines, "| --- | --- |", "| --- | --- |", marker());
+        expect(
+            &lines,
+            "| a | **b** |",
+            "b",
+            Mark {
+                face: Face::Table,
+                flags: STRONG,
+            },
+        );
+        expect(&lines, "| --- | --- |", "| --- | --- |", table_bar());
         expect(&lines, "---", "---", marker());
         expect(&lines, "**not bold**", "**not bold**", code_mark());
         expect(&lines, "e=mc", "e=mc", math_mark());
@@ -8996,6 +9096,34 @@ mod tests {
             super::task_indent("  - plain").abs() < f32::EPSILON,
             "not a task"
         );
+    }
+
+    #[test]
+    fn a_table_row_is_drawn_in_a_fixed_width_font_so_its_columns_line_up() {
+        use super::{Face, paint};
+        for line in ["| a | **b** |", "| --- | :-: |"] {
+            let spans = paint(line, Carry::default()).0;
+            assert!(!spans.is_empty());
+            assert!(
+                spans.iter().all(|(_, mark)| matches!(
+                    mark.face,
+                    Face::Table | Face::TableBar | Face::Marker
+                )),
+                "{line}: {spans:?}"
+            );
+        }
+        // Every drawn piece of a row, a mark in it too, is in the fixed-width font.
+        let row = "| a | **b** |";
+        let pieces = super::pieces_between(row, 0, 0..row.len(), Carry::default(), true, false);
+        assert!(!pieces.is_empty());
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| piece.look.font == iced::Font::MONOSPACE)
+        );
+        let (font, _) = super::line_face("| a | b |");
+        assert_eq!(font, iced::Font::MONOSPACE);
+        assert_ne!(super::line_face("not a | table").0, iced::Font::MONOSPACE);
     }
 
     #[test]

@@ -298,6 +298,15 @@ fn every_screen_lays_out_and_draws_at_every_width() {
         let _ = app.update(Message::PickTag(Some("novel".to_owned())));
         screen.draw(&app, size);
         let _ = app.update(Message::PickTag(None));
+        // A table, with the caret in it, drawn in a fixed-width font.
+        let _ = app.update(Message::ShowNotes);
+        app.body
+            .load("| name  | qty |\n| ----- | --- |\n| apple | 3   |\n| fig   | 12  |");
+        app.body.place(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position { line: 2, column: 4 },
+            selection: None,
+        });
+        screen.draw(&app, size);
         // The graph, with a group in view and zoomed in, and the panel with its list of facts.
         let _ = app.update(Message::ShowNotes);
         let _ = app.update(Message::ToggleGraph);

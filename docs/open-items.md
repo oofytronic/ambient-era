@@ -120,6 +120,15 @@ See [platforms.md](platforms.md).
 - **Exports are readable text with no lock,** in `export/`, which a backup leaves out. A person who copies the folder elsewhere has copied unlocked notes.
 - **Files that notes point at stay on this computer** and are not synced. An export carries them, a second computer does not have them.
 
+## Tables and pasted pictures
+
+- **A table must begin each row with `|` and have its dashes on the second line,** or it is not edited as one. A table with no leading bar is still drawn as plain text.
+- **Table columns line up by character count.** A wide character, such as a Chinese one, takes more room than one column, so a row with them can look uneven. The text is still right.
+- **A bold mark in a table cell is hidden when the caret is away,** so the column can look a few characters short. The Markdown is right.
+- **A pasted picture needs `wl-paste` or `xclip`.** Without either, Ctrl+V of a picture says there is nothing to paste. The Mac host cannot read a clipboard picture yet.
+- **Pictures are shown in a strip under the note, not inside the writing.** Showing them in place needs rows of different heights, which the editor's caret finding does not allow yet.
+- **Files in a note stay on this computer.** A second computer shows the link and no picture.
+
 ## Offered, not built
 
 Small things that would help daily use.

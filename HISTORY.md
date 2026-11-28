@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — tables can be edited, and a screenshot can be pasted
+
+In a table, Tab moves to the next cell and Shift+Tab to the one before, Enter makes a new row or leaves the table from an empty one, and the palette can line up the columns, add or delete a row, and add or delete a column. A table is drawn in a fixed-width font so the columns really line up. Ctrl+V pastes a picture from the clipboard into the note as a file kept on this computer, on Linux through `wl-paste` or `xclip`, which are not required. Nothing on the wire changed, and no dependency was added.
+
 ## 2026-12-01 — a group or a note leaves as one file, or as a page to print
 
 A group can be exported as one Markdown file or one page, in the order it is read in, and so can the open note. A page is opened in the browser, and printing it there, with Save as PDF, is how a PDF is made. There is no PDF writer in the window and no new dependency. The page is made by a small converter in the program, which escapes every word, keeps only safe links, and draws only pictures it copied. The files and pictures a note points at are copied beside the export. No wire or file format changed.
