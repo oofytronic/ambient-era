@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-03 — Settings has links to its sections
+
+While Settings is open, the left panel lists its sections and a press scrolls to one. On a narrow window the links are at the top of the page. No data or format changed.
+
 ## 2026-12-02 — backups can be made for the person, and they ask what to do when one fails
 
 A new notebook is asked, once, how it should be backed up, with automatic, weekly, and the last five already chosen, and with a way to say "by hand". Settings can change the choice at any time: automatic or manual, off, daily, weekly or monthly, a folder picked from a chooser, and 1, 5, 10, or a number of copies to keep. While the program is open it makes a dated copy when one is due and clears only the oldest copies it made itself. If one cannot be made it says why in plain words in a small box at the corner of the window, and tries nothing more until the person chooses: try again, another place, or by hand. The settings and the welcome say what is risky about a place. A notebook that existed before has automatic backups off until it chooses. No file format on the wire changed.

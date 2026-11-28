@@ -111,3 +111,7 @@ A failure of an automatic copy is kept in `backup_problem` (in the profile, so i
 
 `backups::place_advice` says what is risky about a place: a folder that is copied to another company's computers, and a copy on the same disk as the notebook. The settings and the welcome show it beside whether the key file is locked. A guess from the folder's name is only a hint. `Host::choose_folder` opens the system's folder chooser (`zenity`, `kdialog`, or `yad` on Linux, `osascript` on a Mac).
 
+## Jump links in Settings
+
+While Settings is open, the left panel is a list of its sections (`SETTINGS_SECTIONS`, `settings_index`), and on a narrow window the same links sit at the top of the page (`settings_jumps`). Each section is a container with a name (`App::section`) inside a scroll with the id `settings-scroll`. A press runs `SectionTop`, an iced `Operation` that reads where the section is in the layout, and scrolls to it. A new section needs an entry in `SETTINGS_SECTIONS` and a `section(...)` wrapper, in the order they are shown. The headless test `the_settings_links_find_their_sections_in_order` checks both.
+

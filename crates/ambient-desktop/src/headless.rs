@@ -599,3 +599,54 @@ fn a_long_subtask_with_the_caret_in_it_starts_its_words_beside_its_checkbox() {
     assert!(tallest < 60.0, "the subtask is {tallest} tall: {found:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Each link on the left of Settings finds its section, and the sections are in the order the
+/// links are, so a press scrolls down the page and not somewhere else.
+#[test]
+fn the_settings_links_find_their_sections_in_order() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-settings-links");
+    let size = Size::new(1100.0, 760.0);
+    let _ = app.update(Message::Resized(size));
+    let _ = app.update(Message::ShowSettings);
+    let mut screen = Headless::new();
+    screen.draw(&app, size);
+    let mut tops = Vec::new();
+    for (name, _) in super::SETTINGS_SECTIONS {
+        let mut find = super::SectionTop {
+            scroller: iced::widget::Id::new("settings-scroll"),
+            target: iced::widget::Id::new(name),
+            content_top: None,
+            target_top: None,
+        };
+        let mut element = app.view();
+        let mut tree = Tree::new(&element);
+        let node = element.as_widget_mut().layout(
+            &mut tree,
+            &screen.renderer,
+            &Limits::new(Size::ZERO, size),
+        );
+        element.as_widget_mut().operate(
+            &mut tree,
+            iced::advanced::Layout::new(&node),
+            &screen.renderer,
+            &mut find,
+        );
+        match find.found() {
+            Some(top) => tops.push((name, top)),
+            None => panic!("{name} was not found"),
+        }
+    }
+    assert!(tops.first().is_some_and(|(_, top)| *top >= 0.0), "{tops:?}");
+    assert!(
+        tops.windows(2).all(|pair| pair[0].1 < pair[1].1),
+        "in the order of the links: {tops:?}"
+    );
+    // The left panel and the narrow page both draw with the links.
+    for width in [1100.0, 420.0] {
+        let size = Size::new(width, 760.0);
+        let _ = app.update(Message::Resized(size));
+        screen.draw(&app, size);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

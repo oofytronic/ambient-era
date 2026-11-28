@@ -609,6 +609,8 @@ enum Message {
     FinishOnboarding,
     PickAppearance(profile::Appearance),
     PickWriting(WritingPick),
+    /// Scroll Settings to a section, by its name in `SETTINGS_SECTIONS`.
+    SettingsJump(&'static str),
     /// The window was moved to this corner.
     Moved(iced::Point),
     CallDraft(String),
@@ -2321,6 +2323,21 @@ impl App {
                 Task::none()
             }
             Message::FinishOnboarding => self.finish_onboarding(),
+            Message::SettingsJump(section) => iced::advanced::widget::operate::<f32>(SectionTop {
+                scroller: iced::widget::Id::new("settings-scroll"),
+                target: iced::widget::Id::new(section),
+                content_top: None,
+                target_top: None,
+            })
+            .then(|top| {
+                iced::widget::operation::scroll_to(
+                    iced::widget::Id::new("settings-scroll"),
+                    iced::widget::scrollable::AbsoluteOffset {
+                        x: None,
+                        y: Some((top - 8.0).max(0.0)),
+                    },
+                )
+            }),
             Message::PickWriting(pick) => {
                 match pick {
                     WritingPick::Font(font) => self.writing.font = font,
@@ -3545,7 +3562,9 @@ impl App {
             .padding(16)
             .width(Fill)
             .height(Fill);
-        if self.screen == Screen::Chat {
+        if self.sheet == Sheet::Settings {
+            side = side.push(self.settings_index());
+        } else if self.screen == Screen::Chat {
             side = side.push(action_fill("Invite", Message::ShowInvite));
             if self.chats.is_empty() {
                 side = side.push(text("No conversations yet.").size(13).color(ink.muted));
@@ -12159,16 +12178,17 @@ impl App {
                 container(
                     column![
                         Self::sheet_title("Settings"),
-                        self.card_section(),
-                        self.appearance_section(),
-                        self.writing_section(),
-                        self.time_section(),
-                        self.devices_sheet(),
-                        self.recovery_sheet(),
-                        self.people_section(),
-                        self.backup_section(),
-                        self.data_section(),
-                        Self::keys_section(),
+                        self.settings_jumps(),
+                        Self::section("settings-card", self.card_section()),
+                        Self::section("settings-appearance", self.appearance_section()),
+                        Self::section("settings-writing", self.writing_section()),
+                        Self::section("settings-time", self.time_section()),
+                        Self::section("settings-devices", self.devices_sheet()),
+                        Self::section("settings-recovery", self.recovery_sheet()),
+                        Self::section("settings-people", self.people_section()),
+                        Self::section("settings-backup", self.backup_section()),
+                        Self::section("settings-notes", self.data_section()),
+                        Self::section("settings-keys", Self::keys_section()),
                     ]
                     .spacing(16)
                     .width(width)
@@ -12182,11 +12202,50 @@ impl App {
                 .width(Fill)
                 .align_x(iced::alignment::Horizontal::Center),
             )
+            .id(iced::widget::Id::new("settings-scroll"))
             .height(Fill),
         )
         .width(Fill)
         .height(Fill)
         .into()
+    }
+
+    /// A section of Settings with a name the jump links can find it by.
+    fn section<'a>(name: &'static str, body: Element<'a, Message>) -> Element<'a, Message> {
+        container(body)
+            .id(iced::widget::Id::new(name))
+            .width(Fill)
+            .into()
+    }
+
+    /// The links to the sections, for a window with no panel on the left to hold them.
+    fn settings_jumps(&self) -> Element<'_, Message> {
+        if !self.compact() {
+            return space().height(0).into();
+        }
+        let mut links = row![].spacing(4);
+        for (name, label) in SETTINGS_SECTIONS {
+            links = links.push(ghost_label(label, Message::SettingsJump(name)));
+        }
+        links.wrap().vertical_spacing(4).into()
+    }
+
+    /// The left panel while Settings is open: a link to each section, which scrolls to it.
+    fn settings_index(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let mut list = column![text("SETTINGS").size(11).color(ink.muted)]
+            .spacing(2)
+            .width(Fill);
+        for (name, label) in SETTINGS_SECTIONS {
+            list = list.push(
+                button(text(label).size(14).width(Fill))
+                    .width(Fill)
+                    .padding([7, 10])
+                    .on_press(Message::SettingsJump(name))
+                    .style(list_row(false)),
+            );
+        }
+        vscroll(list).height(Fill).width(Fill).into()
     }
 
     /// The keys, since most of them have no button to find them by.
@@ -14991,6 +15050,101 @@ fn snoozed(current: Option<due::Due>, to: SnoozeTo, today: dates::Date, minutes:
 
 /// The note the habits are written in.
 const HABITS_NOTE: &str = "Habits";
+
+/// The sections of Settings, by the name each is found by, and what the link to it says.
+const SETTINGS_SECTIONS: [(&str, &str); 10] = [
+    ("settings-card", "Your card"),
+    ("settings-appearance", "Appearance"),
+    ("settings-writing", "Writing"),
+    ("settings-time", "Time and dates"),
+    ("settings-devices", "Devices"),
+    ("settings-recovery", "Recovery"),
+    ("settings-people", "People"),
+    ("settings-backup", "Back up"),
+    ("settings-notes", "Your notes"),
+    ("settings-keys", "Keys"),
+];
+
+/// Finds where a section of Settings starts, counted from the top of what scrolls, so the page
+/// can be moved to it. Layout is read, not changed.
+struct SectionTop {
+    scroller: iced::widget::Id,
+    target: iced::widget::Id,
+    content_top: Option<f32>,
+    target_top: Option<f32>,
+}
+
+impl SectionTop {
+    fn see_container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        if id == Some(&self.target) {
+            self.target_top = Some(bounds.y);
+        }
+    }
+
+    fn see_scroller(&mut self, id: Option<&iced::widget::Id>, content_bounds: iced::Rectangle) {
+        if id == Some(&self.scroller) {
+            self.content_top = Some(content_bounds.y);
+        }
+    }
+
+    fn found(&self) -> Option<f32> {
+        Some(self.target_top? - self.content_top?)
+    }
+}
+
+impl iced::advanced::widget::Operation<f32> for SectionTop {
+    fn traverse(
+        &mut self,
+        operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<f32>),
+    ) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        self.see_container(id, bounds);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        _bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.see_scroller(id, content_bounds);
+    }
+
+    fn finish(&self) -> iced::advanced::widget::operation::Outcome<f32> {
+        self.found()
+            .map_or(iced::advanced::widget::operation::Outcome::None, |top| {
+                iced::advanced::widget::operation::Outcome::Some(top)
+            })
+    }
+}
+
+/// The same, for a test that walks the layout with the plain operation.
+#[cfg(test)]
+impl iced::advanced::widget::Operation for SectionTop {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn container(&mut self, id: Option<&iced::widget::Id>, bounds: iced::Rectangle) {
+        self.see_container(id, bounds);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        _bounds: iced::Rectangle,
+        content_bounds: iced::Rectangle,
+        _translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        self.see_scroller(id, content_bounds);
+    }
+}
 
 /// One choice made in the writing settings.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
