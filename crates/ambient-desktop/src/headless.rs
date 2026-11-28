@@ -263,6 +263,44 @@ fn draw_tasks_and_habits(app: &mut App, screen: &mut Headless, size: Size) {
     app.habit_log.clear();
 }
 
+/// The backup choices and notice, the welcome step, and the controls at the bottom of the left
+/// panel, drawn at this size.
+fn draw_backup_and_status(app: &mut App, screen: &mut Headless, size: Size) {
+    // The backup choices in Settings, the notice at the corner, and the welcome step.
+    app.backup_plan = super::backups::Plan::RECOMMENDED;
+    app.backup_problem =
+        "The drive is not there, or it has no room. Plug it in, or choose another place."
+            .to_owned();
+    for show in [
+        Message::ShowNotes,
+        Message::ShowTasks,
+        Message::ShowChat,
+        Message::ShowSettings,
+    ] {
+        let _ = app.update(show);
+        screen.draw(app, size);
+    }
+    app.keep_custom = true;
+    let _ = app.update(Message::ShowSettings);
+    screen.draw(app, size);
+    app.keep_custom = false;
+    app.backup_problem.clear();
+    app.welcome = Some(super::WelcomeStep::Backup);
+    screen.draw(app, size);
+    app.welcome = None;
+    // The controls at the bottom of the left panel, with the list shown and hidden, and the
+    // panel's tabs with Settings open.
+    for show_list in [true, false] {
+        app.show_list = show_list;
+        let _ = app.update(Message::ShowNotes);
+        screen.draw(app, size);
+        let _ = app.update(Message::ShowSettings);
+        screen.draw(app, size);
+    }
+    app.show_list = true;
+    let _ = app.update(Message::ShowNotes);
+}
+
 #[test]
 fn every_screen_lays_out_and_draws_at_every_width() {
     let _turn = super::tests_support::one_at_a_time();
@@ -328,28 +366,7 @@ fn every_screen_lays_out_and_draws_at_every_width() {
             app.body.load(text);
             screen.draw(&app, size);
         }
-        // The backup choices in Settings, the notice at the corner, and the welcome step.
-        app.backup_plan = super::backups::Plan::RECOMMENDED;
-        app.backup_problem =
-            "The drive is not there, or it has no room. Plug it in, or choose another place."
-                .to_owned();
-        for show in [
-            Message::ShowNotes,
-            Message::ShowTasks,
-            Message::ShowChat,
-            Message::ShowSettings,
-        ] {
-            let _ = app.update(show);
-            screen.draw(&app, size);
-        }
-        app.keep_custom = true;
-        let _ = app.update(Message::ShowSettings);
-        screen.draw(&app, size);
-        app.keep_custom = false;
-        app.backup_problem.clear();
-        app.welcome = Some(super::WelcomeStep::Backup);
-        screen.draw(&app, size);
-        app.welcome = None;
+        draw_backup_and_status(&mut app, &mut screen, size);
         // The graph, with a group in view and zoomed in, and the panel with its list of facts.
         let _ = app.update(Message::ShowNotes);
         let _ = app.update(Message::ToggleGraph);

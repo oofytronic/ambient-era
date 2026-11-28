@@ -115,3 +115,7 @@ A failure of an automatic copy is kept in `backup_problem` (in the profile, so i
 
 While Settings is open, the left panel is a list of its sections (`SETTINGS_SECTIONS`, `settings_index`), and on a narrow window the same links sit at the top of the page (`settings_jumps`). Each section is a container with a name (`App::section`) inside a scroll with the id `settings-scroll`. A press runs `SectionTop`, an iced `Operation` that reads where the section is in the layout, and scrolls to it. A new section needs an entry in `SETTINGS_SECTIONS` and a `section(...)` wrapper, in the order they are shown. The headless test `the_settings_links_find_their_sections_in_order` checks both.
 
+## The status controls
+
+Settings, the light and dark switch, the saved mark, and the globe are in `status_row`, at the bottom of the left panel (the last thing in `sidebar`), in a wide window. With the left panel hidden they come back to the top bar (`status_cluster` in `toolbar`), so they are never out of reach. A narrow window keeps them in its bottom bar. While Settings is open none of the three tabs is shown as active, since the panel and the page both show Settings. The globe's card is an `anchored` popup, which goes above its button when there is no room below, as it does from the bottom of the panel.
+

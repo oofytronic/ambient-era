@@ -3404,23 +3404,50 @@ impl App {
         } else {
             bar = bar.push(space().width(Fill));
         }
-        bar = bar.push(icon_button(
-            gear_handle(self.is_dark()),
-            Message::ShowSettings,
-        ));
-        bar = bar.push(icon_button(
-            mode_handle(self.is_dark()),
-            Message::ToggleTheme,
-        ));
-        if self.notebook.is_some() && !self.editor_dirty() {
-            bar = bar.push(text("✓").size(18).color(Color::from_rgb8(46, 140, 96)));
+        // With the left panel hidden there is nowhere else for these, so they come back here.
+        if !self.show_list {
+            bar = bar.push(self.status_cluster());
         }
-        bar = bar.push(anchored(
+        container(bar).width(Fill).into()
+    }
+
+    /// Settings, light and dark, whether the note is saved, and the globe.
+    fn status_cluster(&self) -> iced::widget::Row<'_, Message> {
+        let mut cluster = row![
+            icon_button(gear_handle(self.is_dark()), Message::ShowSettings),
+            icon_button(mode_handle(self.is_dark()), Message::ToggleTheme),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+        if self.notebook.is_some() && !self.editor_dirty() {
+            cluster = cluster.push(text("✓").size(18).color(Color::from_rgb8(46, 140, 96)));
+        }
+        cluster.push(anchored(
+            icon_button(globe_handle(self.globe_color()), Message::ToggleSyncPop),
+            self.sync_open.then(|| self.sync_card()),
+            Message::ToggleSyncPop,
+        ))
+    }
+
+    /// The same at the bottom of the left panel: settings and the light and dark switch on the
+    /// left, the saved mark and the globe on the right.
+    fn status_row(&self) -> Element<'_, Message> {
+        let mut row_ = row![
+            icon_button(gear_handle(self.is_dark()), Message::ShowSettings),
+            icon_button(mode_handle(self.is_dark()), Message::ToggleTheme),
+            space().width(Fill),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+        if self.notebook.is_some() && !self.editor_dirty() {
+            row_ = row_.push(text("✓").size(18).color(Color::from_rgb8(46, 140, 96)));
+        }
+        row_ = row_.push(anchored(
             icon_button(globe_handle(self.globe_color()), Message::ToggleSyncPop),
             self.sync_open.then(|| self.sync_card()),
             Message::ToggleSyncPop,
         ));
-        container(bar).width(Fill).into()
+        container(row_).padding([6, 12]).width(Fill).into()
     }
 
     fn globe_color(&self) -> [u8; 3] {
@@ -3536,13 +3563,21 @@ impl App {
         let chat_name = self.chat_tab();
         let modes = container(
             row![
-                segment("Notes", self.screen == Screen::Notes, Message::ShowNotes),
+                segment(
+                    "Notes",
+                    self.screen == Screen::Notes && self.sheet != Sheet::Settings,
+                    Message::ShowNotes,
+                ),
                 segment(
                     &tasks_name,
-                    self.screen == Screen::Tasks,
+                    self.screen == Screen::Tasks && self.sheet != Sheet::Settings,
                     Message::ShowTasks,
                 ),
-                segment(&chat_name, self.screen == Screen::Chat, Message::ShowChat),
+                segment(
+                    &chat_name,
+                    self.screen == Screen::Chat && self.sheet != Sheet::Settings,
+                    Message::ShowChat,
+                ),
             ]
             .spacing(4),
         )
@@ -3587,7 +3622,7 @@ impl App {
         } else {
             side = side.push(self.note_index());
         }
-        container(side)
+        container(column![side, hairline(), self.status_row()].height(Fill))
             .width(self.side_width())
             .height(Fill)
             .style(surface_pane)
@@ -20269,6 +20304,42 @@ mod app_tests {
         let _ = app.update(Message::BackupUseManualWelcome);
         assert!(!app.backup_plan.auto);
         assert_eq!(app.welcome, Some(super::WelcomeStep::Guide));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_status_controls_are_at_the_bottom_of_the_left_panel_and_settings_clears_the_tabs() {
+        let _turn = one_at_a_time();
+        let dir = folder("status-controls");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        drop(app.view());
+        // The three tabs show where the person is, until Settings is the thing open.
+        let tab_on = |app: &App| {
+            (
+                app.screen == super::Screen::Notes && app.sheet != super::Sheet::Settings,
+                app.sheet == super::Sheet::Settings,
+            )
+        };
+        assert_eq!(tab_on(&app), (true, false), "Notes is the active tab");
+        let _ = app.update(Message::ShowSettings);
+        assert_eq!(
+            tab_on(&app),
+            (false, true),
+            "with Settings open no tab is active"
+        );
+        drop(app.view());
+        // A tab press leaves Settings and is active again.
+        let _ = app.update(Message::ShowNotes);
+        assert_eq!(tab_on(&app), (true, false));
+        // The globe still opens its card, now from the left panel, and a hidden panel brings the
+        // controls back to the top bar.
+        let _ = app.update(Message::ToggleSyncPop);
+        assert!(app.sync_open);
+        drop(app.view());
+        let _ = app.update(Message::ToggleSyncPop);
+        app.show_list = false;
+        drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
