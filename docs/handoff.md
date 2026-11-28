@@ -11,13 +11,31 @@ For the next agent. Written 2026-11-20 at the end of a long working session with
 ## How to work here
 
 - Gates, gated before each commit: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`. `just` and `cargo-deny` were not installed; `just deny` has never been run here.
-- `crates/ambient-desktop/src/main.rs` is about 10,000 lines: `App`, `Message`, `update`, `view`, and the tests at the bottom (`app_tests` drives a real `App` on a temp folder through `update`; Iced `Task`s cannot be run from tests). `markdown.rs` is the editor and its custom widgets. `lane.rs` is the background thread that builds the side data (links, backlinks, graph edges). `profile.rs` is local settings, backup, and export.
+- `crates/ambient-desktop/src/main.rs` is about 20,000 lines, with the newer features in their own files (see the section below): `App`, `Message`, `update`, `view`, and the tests at the bottom (`app_tests` drives a real `App` on a temp folder through `update`; Iced `Task`s cannot be run from tests). `markdown.rs` is the editor and its custom widgets. `lane.rs` is the background thread that builds the side data (links, backlinks, graph edges). `profile.rs` is local settings, backup, and export.
 - A scroll must never go through `update`. A key must never be lost: the window listener types a key the editor did not take. Iced widget state, including focus, is tied to tree position, so keep the layout's shape steady when something shows or hides (the side panels stay in the row at width zero for this). The tag field jumping to the page was this: suggestions appearing turned its row into a column. Give a field a container of the same shape whether or not its extras are showing.
 - The workspace denies unwrap, expect, panics and unchecked indexing outside tests, and runs clippy pedantic. No new dependencies. Changes to the crypto, identity, spaces, capabilities, or relay crates need the owner. Say so in a commit that changes how a write is ordered or retried.
 
 ## What was built, in order
 
 See the table in [session-2026-11-19-to-20.md](session-2026-11-19-to-20.md) and the dated entries at the end of [HISTORY.md](../HISTORY.md). The short version: performance and data-safety work on the single-device path, a real spellcheck, a flaky merge-order bug fixed, markdown editing made smooth, focus mode, backup, and then two lists of small daily-use requests: typing fixes, a settings panel per note, hover delete, a send-selection-to-chat button, tag suggestions, scrollbar room, wheel speed, and the side panels easing.
+
+## Since this was written (2026-11-25 to 2026-12-02)
+
+The owner kept building features on `test`, with a request list and a reply for each. Read the dated entries at the top of [HISTORY.md](../HISTORY.md) for the story. The map of what is new:
+
+- **Palette, quick capture, templates, pins.** `Ctrl+P` (and `Ctrl+K` outside the editor) opens the palette, `Ctrl+J` quick capture. A template is a note tagged `Templates`, and the daily note is the first row of the picker. A pin is a local `pinned` file. In `main.rs`.
+- **Notes.** A note's link is a hidden `%%ambient-link: ...%%` line beside the tags (`ambient_cli::split_note_meta`). Renaming or merging a group rewrites every note's tag line. The graph has nested circles, a group filter, and pan and zoom. The note panel lists facts the person can hide.
+- **Tasks.** `taskmeta.rs` (priority `!1` to `!3`, and plain-language adding), subtasks (indent, `markdown::task_lines` gives `depth` and `parent`), snooze, and a Today view that opens the tab.
+- **Habits, phase one.** `habits.rs` (no clock, no file) and `habit_view.rs`. A habit is a line in a note called Habits. **The check-ins are in a local `habitlog` file and do not sync.** Syncing them needs an ADR first.
+- **Editor.** `table.rs` (Tab, Enter, tidy, add and delete), tables drawn in a fixed-width font, a pasted screenshot (`Host::clipboard_image`), and a fix for an indented line that wrapped its checkbox alone.
+- **Export.** `export.rs` writes a group or a note as Markdown or a page. The page is printed from the browser to make a PDF. There is no PDF writer.
+- **Writing and window.** Settings > Writing (typeface, size, width, spacing, in `profile::Writing`, applied through `markdown::set_look`), and the window's size and corner kept in a `window` file.
+- **Backups.** `backups.rs`: automatic backups, keep the last N, advice about where copies go, and a failure that waits for a decision in a small box at the corner of the window.
+- **Headless tests.** `headless.rs` draws and clicks real frames on the software renderer at every width. Add anything new that opens or shows to its sweep.
+
+Things the owner has said, so they are not asked again: the web version is wanted after the Linux window and the Mac app. Tasks should grow to be very feature-heavy, with advanced task management. Import from other apps waits for the work on moving people over. Items 24 to 26 (spelling, accessibility, transitions) are the next ones, and the owner revises the plan before they start.
+
+The gates here are `cargo` commands, since `just`, `cargo-nextest`, and `cargo-deny` were not installed. The desktop crate had 261 tests at the end of this stretch. Nothing has been seen in a window.
 
 ## Links, groups, and the graph, which changed twice
 
