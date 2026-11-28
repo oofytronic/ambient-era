@@ -129,6 +129,13 @@ See [platforms.md](platforms.md).
 - **Pictures are shown in a strip under the note, not inside the writing.** Showing them in place needs rows of different heights, which the editor's caret finding does not allow yet.
 - **Files in a note stay on this computer.** A second computer shows the link and no picture.
 
+## Writing settings and the window
+
+- **The writing settings change the writing page only.** The list, tasks, chat, and settings keep their own sizes. A setting for the whole window is not built.
+- **Window place is a hint.** On Wayland a program cannot place its own window, so only the size comes back. A maximized window comes back at its size, not maximized. A window kept on a screen that is gone opens where the system puts it.
+- **They are kept per notebook folder,** not for the person, so a second folder starts with the usual look.
+- **The extra serif fonts add about 450 KB** to the program.
+
 ## Offered, not built
 
 Small things that would help daily use.

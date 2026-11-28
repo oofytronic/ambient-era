@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-02 — the writing page can be set, and the window comes back where it was
+
+Settings has a Writing card: typeface (sans or serif), text size, line width, and line spacing. They change how the writing page looks and not the notes. The serif now has its bold and italic. The window opens at the size, and where it can be known the place, it was left, kept in a small file in the notebook folder. No wire or note format changed.
+
 ## 2026-12-01 — tables can be edited, and a screenshot can be pasted
 
 In a table, Tab moves to the next cell and Shift+Tab to the one before, Enter makes a new row or leaves the table from an empty one, and the palette can line up the columns, add or delete a row, and add or delete a column. A table is drawn in a fixed-width font so the columns really line up. Ctrl+V pastes a picture from the clipboard into the note as a file kept on this computer, on Linux through `wl-paste` or `xclip`, which are not required. Nothing on the wire changed, and no dependency was added.

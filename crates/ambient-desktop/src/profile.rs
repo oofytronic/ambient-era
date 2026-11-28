@@ -28,6 +28,146 @@ impl Appearance {
     }
 }
 
+/// The typeface the writing is set in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum WriteFont {
+    #[default]
+    Sans,
+    Serif,
+}
+
+/// How big the writing is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum WriteSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+    Largest,
+}
+
+/// How wide a line of the writing is allowed to be.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum WriteWidth {
+    Narrow,
+    #[default]
+    Medium,
+    Wide,
+}
+
+/// How much room there is between lines.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum Density {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+/// How the writing page looks. A choice about this window, kept with the other settings.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Writing {
+    pub font: WriteFont,
+    pub size: WriteSize,
+    pub width: WriteWidth,
+    pub density: Density,
+}
+
+impl WriteSize {
+    /// The size of body text, in pixels. Medium is what it always was.
+    pub(super) fn px(self) -> f32 {
+        match self {
+            Self::Small => 15.0,
+            Self::Medium => 17.0,
+            Self::Large => 19.0,
+            Self::Largest => 22.0,
+        }
+    }
+}
+
+impl WriteWidth {
+    /// The most a line may be, in pixels.
+    pub(super) fn px(self) -> f32 {
+        match self {
+            Self::Narrow => 600.0,
+            Self::Medium => 720.0,
+            Self::Wide => 900.0,
+        }
+    }
+}
+
+impl Density {
+    /// The line height, as a multiple of the text size.
+    pub(super) fn leading(self) -> f32 {
+        match self {
+            Self::Comfortable => 1.45,
+            Self::Compact => 1.3,
+        }
+    }
+}
+
+impl Writing {
+    fn store(self) -> String {
+        format!(
+            "write_font={}\nwrite_size={}\nwrite_width={}\nwrite_density={}\n",
+            match self.font {
+                WriteFont::Sans => "sans",
+                WriteFont::Serif => "serif",
+            },
+            match self.size {
+                WriteSize::Small => "small",
+                WriteSize::Medium => "medium",
+                WriteSize::Large => "large",
+                WriteSize::Largest => "largest",
+            },
+            match self.width {
+                WriteWidth::Narrow => "narrow",
+                WriteWidth::Medium => "medium",
+                WriteWidth::Wide => "wide",
+            },
+            match self.density {
+                Density::Comfortable => "comfortable",
+                Density::Compact => "compact",
+            },
+        )
+    }
+
+    /// One `key=value` line, if it is one of these. What is not understood is left as the default.
+    fn read(&mut self, key: &str, value: &str) {
+        match key {
+            "write_font" => {
+                self.font = if value == "serif" {
+                    WriteFont::Serif
+                } else {
+                    WriteFont::Sans
+                };
+            }
+            "write_size" => {
+                self.size = match value {
+                    "small" => WriteSize::Small,
+                    "large" => WriteSize::Large,
+                    "largest" => WriteSize::Largest,
+                    _ => WriteSize::Medium,
+                };
+            }
+            "write_width" => {
+                self.width = match value {
+                    "narrow" => WriteWidth::Narrow,
+                    "wide" => WriteWidth::Wide,
+                    _ => WriteWidth::Medium,
+                };
+            }
+            "write_density" => {
+                self.density = if value == "compact" {
+                    Density::Compact
+                } else {
+                    Density::Comfortable
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Profile {
     pub device: String,
@@ -49,6 +189,8 @@ pub(super) struct Profile {
     /// The time zone the person lives in, by name, or empty until one is known. Where a trip is
     /// noticed from.
     pub home_zone: String,
+    /// How the writing page looks.
+    pub writing: Writing,
 }
 
 impl Default for Profile {
@@ -64,6 +206,7 @@ impl Default for Profile {
             hour12: true,
             week_monday: false,
             home_zone: String::new(),
+            writing: Writing::default(),
         }
     }
 }
@@ -78,7 +221,7 @@ pub(super) fn load_profile(dir: &Path) -> Profile {
 pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "could not write settings".to_owned())?;
     let text = format!(
-        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\n",
+        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\n{}",
         one_line(&profile.device),
         one_line(&profile.name),
         one_line(&profile.line),
@@ -89,6 +232,7 @@ pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String>
         if profile.hour12 { "12" } else { "24" },
         if profile.week_monday { "mon" } else { "sun" },
         one_line(&profile.home_zone),
+        profile.writing.store(),
     );
     fs::write(dir.join("profile"), text).map_err(|_| "could not write settings".to_owned())
 }
@@ -231,6 +375,73 @@ pub(super) fn store_folds(
         text.push('\n');
     }
     fs::write(dir.join("folds"), text).map_err(|_| "could not write the folds".to_owned())
+}
+
+/// Where the window was and how big, so it comes back the same. Not sealed. Not sent. A
+/// notebook folder keeps its own, so two notebooks can have two windows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct WindowPlace {
+    pub width: f32,
+    pub height: f32,
+    /// The top left corner, when it was known. A window system that does not say gives none.
+    pub at: Option<(f32, f32)>,
+}
+
+impl WindowPlace {
+    /// The smallest and largest a restored window may be. A saved size outside them is a mistake.
+    const LEAST: (f32, f32) = (480.0, 360.0);
+    const MOST: (f32, f32) = (8000.0, 6000.0);
+    /// A corner outside this is probably on a screen that is no longer there.
+    const FAR: f32 = 6000.0;
+
+    /// Whether this is fit to open a window at.
+    fn sane(self) -> bool {
+        (Self::LEAST.0..=Self::MOST.0).contains(&self.width)
+            && (Self::LEAST.1..=Self::MOST.1).contains(&self.height)
+    }
+}
+
+pub(super) fn load_window(dir: &Path) -> Option<WindowPlace> {
+    let text = fs::read_to_string(dir.join("window")).ok()?;
+    parse_window(&text)
+}
+
+fn parse_window(text: &str) -> Option<WindowPlace> {
+    let mut size = None;
+    let mut at = None;
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("size=") {
+            let (width, height) = value.trim().split_once('x')?;
+            size = Some((width.parse::<f32>().ok()?, height.parse::<f32>().ok()?));
+        } else if let Some(value) = line.strip_prefix("at=") {
+            let (x, y) = value.trim().split_once(',')?;
+            let corner = (x.parse::<f32>().ok()?, y.parse::<f32>().ok()?);
+            // A corner is kept only if it is on a screen that could be there.
+            if corner.0 >= 0.0
+                && corner.1 >= 0.0
+                && corner.0 <= WindowPlace::FAR
+                && corner.1 <= WindowPlace::FAR
+            {
+                at = Some(corner);
+            }
+        }
+    }
+    let (width, height) = size?;
+    let place = WindowPlace { width, height, at };
+    place.sane().then_some(place)
+}
+
+pub(super) fn store_window(dir: &Path, place: WindowPlace) -> Result<(), String> {
+    use std::fmt::Write as _;
+    let mut text = format!(
+        "v1\nsize={}x{}\n",
+        place.width.round(),
+        place.height.round()
+    );
+    if let Some((x, y)) = place.at {
+        let _ = writeln!(text, "at={},{}", x.round(), y.round());
+    }
+    fs::write(dir.join("window"), text).map_err(|_| "could not remember the window".to_owned())
 }
 
 /// The notes held at the top of the list, in the order they were pinned. Not sealed. Not sent:
@@ -726,6 +937,8 @@ fn parse_profile(text: &str) -> Profile {
             profile.week_monday = value.trim() == "mon";
         } else if let Some(value) = line.strip_prefix("home_zone=") {
             value.trim().clone_into(&mut profile.home_zone);
+        } else if let Some((key, value)) = line.split_once('=') {
+            profile.writing.read(key.trim(), value.trim());
         }
     }
     profile
@@ -787,6 +1000,84 @@ fn file_name(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_writing_settings_are_kept_and_what_is_not_understood_is_the_default() {
+        use super::{Density, Profile, WriteFont, WriteSize, WriteWidth, Writing, parse_profile};
+        let chosen = Writing {
+            font: WriteFont::Serif,
+            size: WriteSize::Largest,
+            width: WriteWidth::Wide,
+            density: Density::Compact,
+        };
+        let profile = Profile {
+            writing: chosen,
+            ..Profile::default()
+        };
+        let dir = std::env::temp_dir().join(format!("ambient-writing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        super::store_profile(&dir, &profile).expect("stored");
+        assert_eq!(super::load_profile(&dir).writing, chosen);
+        let _ = std::fs::remove_dir_all(&dir);
+        // An older profile has none of it, and a nonsense value is the usual look.
+        assert_eq!(parse_profile("v1\nname=x\n").writing, Writing::default());
+        let odd = parse_profile(
+            "write_font=comic\nwrite_size=huge\nwrite_width=\nwrite_density=squashed\n",
+        );
+        assert_eq!(odd.writing, Writing::default());
+        assert!(
+            (WriteSize::Medium.px() - 17.0).abs() < f32::EPSILON,
+            "medium is what it always was"
+        );
+        assert!((WriteWidth::Medium.px() - 720.0).abs() < f32::EPSILON);
+        assert!((Density::Comfortable.leading() - 1.45).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn a_window_is_remembered_only_if_it_makes_sense() {
+        use super::{WindowPlace, load_window, parse_window, store_window};
+        let place = parse_window("v1\nsize=1100x700\nat=40,60\n").expect("a place");
+        assert_eq!(
+            place,
+            WindowPlace {
+                width: 1100.0,
+                height: 700.0,
+                at: Some((40.0, 60.0))
+            }
+        );
+        // No corner is fine. A corner that is off any screen is dropped, and the size kept.
+        assert_eq!(parse_window("size=900x600\n").expect("size").at, None);
+        assert_eq!(
+            parse_window("size=900x600\nat=-3000,20\n")
+                .expect("size")
+                .at,
+            None
+        );
+        assert_eq!(
+            parse_window("size=900x600\nat=99999,20\n")
+                .expect("size")
+                .at,
+            None
+        );
+        // A size that is nothing, or enormous, or not a size, is not a window.
+        for bad in [
+            "size=10x10\n",
+            "size=900000x600\n",
+            "size=axb\n",
+            "at=1,2\n",
+            "",
+            "size=900\n",
+        ] {
+            assert!(parse_window(bad).is_none(), "{bad:?}");
+        }
+        let dir = std::env::temp_dir().join(format!("ambient-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        assert!(load_window(&dir).is_none(), "none kept yet");
+        store_window(&dir, place).expect("stored");
+        assert_eq!(load_window(&dir), Some(place));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::{Appearance, backup_folder, left_out, parse_names, parse_profile, parse_seen};
 
     #[test]

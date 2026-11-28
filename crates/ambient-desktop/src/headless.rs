@@ -34,6 +34,9 @@ impl Headless {
             super::SANS_BOLD_BYTES,
             super::SANS_ITALIC_BYTES,
             super::SERIF_BYTES,
+            super::SERIF_BOLD_BYTES,
+            super::SERIF_ITALIC_BYTES,
+            super::SERIF_BOLD_ITALIC_BYTES,
         ] {
             iced::advanced::graphics::text::font_system()
                 .write()
@@ -307,6 +310,24 @@ fn every_screen_lays_out_and_draws_at_every_width() {
             selection: None,
         });
         screen.draw(&app, size);
+        // The page set large and in the serif, then small and compact, at this width.
+        for (writing, text) in [
+            (
+                super::profile::Writing {
+                    font: super::profile::WriteFont::Serif,
+                    size: super::profile::WriteSize::Largest,
+                    width: super::profile::WriteWidth::Wide,
+                    density: super::profile::Density::Compact,
+                },
+                "# A heading\n\nSome **bold** and *italic* words in a paragraph that is long enough to wrap around a narrow page.\n\n- [ ] a task\n",
+            ),
+            (super::profile::Writing::default(), "plain"),
+        ] {
+            app.writing = writing;
+            app.apply_writing();
+            app.body.load(text);
+            screen.draw(&app, size);
+        }
         // The graph, with a group in view and zoomed in, and the panel with its list of facts.
         let _ = app.update(Message::ShowNotes);
         let _ = app.update(Message::ToggleGraph);

@@ -23,7 +23,7 @@ use iced::widget::text_editor::{self, Action};
 use iced::widget::{checkbox, column, container, row, rule, space, text};
 use iced::{Background, Color, Element, Font, Length, Padding, Size, Theme};
 
-use super::{Message, binding, editor_style, sans, serif};
+use super::{Message, binding, editor_style, serif};
 
 pub(super) struct NoteBody {
     editor: text_editor::Content,
@@ -936,11 +936,11 @@ fn mark_format(mark: &Mark, theme: &Theme) -> highlighter::Format<Font> {
         color = Some(struck);
     }
     let font = if mark.flags & STRONG != 0 && mark.flags & EM != 0 {
-        Some(sans_bold_italic())
+        Some(body_bold_italic())
     } else if mark.flags & STRONG != 0 {
-        Some(sans_bold())
+        Some(body_bold())
     } else if mark.flags & EM != 0 {
-        Some(sans_italic())
+        Some(body_italic())
     } else {
         match mark.face {
             Face::Heading(level) if level <= 2 => Some(serif()),
@@ -977,24 +977,6 @@ fn sans_bold() -> Font {
         weight: iced::font::Weight::Bold,
         stretch: iced::font::Stretch::Normal,
         style: iced::font::Style::Normal,
-    }
-}
-
-fn sans_italic() -> Font {
-    Font {
-        family: iced::font::Family::Name("DM Sans"),
-        weight: iced::font::Weight::Normal,
-        stretch: iced::font::Stretch::Normal,
-        style: iced::font::Style::Italic,
-    }
-}
-
-fn sans_bold_italic() -> Font {
-    Font {
-        family: iced::font::Family::Name("DM Sans"),
-        weight: iced::font::Weight::Bold,
-        stretch: iced::font::Stretch::Normal,
-        style: iced::font::Style::Italic,
     }
 }
 
@@ -2633,7 +2615,7 @@ fn quiet_line(
     let shown = line_pieces(cached, line, 0, 0..line.len(), carry, at_start, dark);
     let size = shown
         .iter()
-        .fold(BODY, |size, piece| size.max(piece.look.size));
+        .fold(body_px(), |size, piece| size.max(piece.look.size));
     let drawn = rich_of(&shown, true, false, false);
     let body = if quote_end(line).is_some() {
         quote_row(drawn, size, dark)
@@ -4605,24 +4587,73 @@ fn peel<'a>(inner: &'a str, left: &str, right: &str) -> Option<&'a str> {
     Some(&inner[left.len()..inner.len() - right.len()])
 }
 
-const BODY: f32 = 17.0;
-const LEADING: f32 = 1.45;
+thread_local! {
+    /// How the page is set: the size of body text, the line height as a multiple of it, and
+    /// whether it is in the serif. Set from the window's settings. One per thread, so a test that
+    /// changes it does not change another.
+    static PAGE: std::cell::Cell<(f32, f32, bool)> = const { std::cell::Cell::new((17.0, 1.45, false)) };
+}
+
+/// Set how the page looks. The next frame is drawn that way.
+pub(super) fn set_look(body: f32, leading: f32, serif: bool) {
+    PAGE.with(|page| page.set((body.clamp(10.0, 40.0), leading.clamp(1.0, 2.5), serif)));
+}
+
+fn body_px() -> f32 {
+    PAGE.with(|page| page.get().0)
+}
+
+fn leading() -> f32 {
+    PAGE.with(|page| page.get().1)
+}
+
+/// The typeface of the writing, in the weight and slant asked for.
+fn body_face(weight: iced::font::Weight, style: iced::font::Style) -> Font {
+    let serif = PAGE.with(|page| page.get().2);
+    Font {
+        family: iced::font::Family::Name(if serif { "Crimson Pro" } else { "DM Sans" }),
+        weight,
+        stretch: iced::font::Stretch::Normal,
+        style,
+    }
+}
+
+fn body_font() -> Font {
+    if PAGE.with(|page| page.get().2) {
+        crate::serif()
+    } else {
+        crate::sans()
+    }
+}
+
+fn body_bold() -> Font {
+    body_face(iced::font::Weight::Bold, iced::font::Style::Normal)
+}
+
+fn body_italic() -> Font {
+    body_face(iced::font::Weight::Normal, iced::font::Style::Italic)
+}
+
+fn body_bold_italic() -> Font {
+    body_face(iced::font::Weight::Bold, iced::font::Style::Italic)
+}
 
 fn line_px(line: &str) -> f32 {
-    let size = heading_end(line).map_or(BODY, |(_, level)| heading_px(level));
-    size * LEADING
+    let size = heading_end(line).map_or(body_px(), |(_, level)| heading_px(level));
+    size * leading()
 }
 
 fn heading_px(level: u8) -> f32 {
-    // The note title is the largest heading. These step down from it.
-    match level {
+    // The note title is the largest heading. These step down from it, and grow with the body.
+    let at_17 = match level {
         1 => 28.0,
         2 => 24.0,
         3 => 21.0,
         4 => 19.0,
         5 => 17.0,
         _ => 15.0,
-    }
+    };
+    at_17 * body_px() / 17.0
 }
 
 /// A click on a hidden mark lands beside it, not on the mark.
@@ -5084,8 +5115,8 @@ fn look_of(mark: Mark, dark: bool) -> Look {
         Color::from_rgb8(0x8A, 0x62, 0x10)
     };
     let mut look = Look {
-        size: BODY,
-        font: sans(),
+        size: body_px(),
+        font: body_font(),
         color: None,
         strike: mark.flags & STRIKE != 0,
         underline: matches!(mark.face, Face::Link | Face::Wiki),
@@ -5127,18 +5158,18 @@ fn look_of(mark: Mark, dark: bool) -> Look {
         look.strike = true;
     }
     look.font = if mark.flags & STRONG != 0 && mark.flags & EM != 0 {
-        sans_bold_italic()
+        body_bold_italic()
     } else if mark.flags & STRONG != 0 {
-        sans_bold()
+        body_bold()
     } else if mark.flags & EM != 0 {
-        sans_italic()
+        body_italic()
     } else {
         match mark.face {
             Face::Heading(level) if level <= 2 => serif(),
             Face::Heading(_) | Face::Check | Face::Checked | Face::Image | Face::Priority(_) => {
                 sans_bold()
             }
-            _ => sans(),
+            _ => body_font(),
         }
     };
     look
@@ -5360,7 +5391,7 @@ fn piece_at(piece: &Piece, local: usize) -> usize {
 }
 
 fn paint_spans(pieces: &[Piece]) -> (Vec<iced::advanced::text::Span<'static, (), Font>>, f32) {
-    let mut size = BODY;
+    let mut size = body_px();
     let mut spans = Vec::new();
     for piece in pieces {
         size = size.max(piece.look.size);
@@ -5455,13 +5486,13 @@ fn shade(pieces: Vec<Piece>, selected: Option<(usize, usize)>, paint: Color) -> 
 
 fn rich_of<'a>(pieces: &[Piece], fill: bool, listen: bool, dragging: bool) -> Element<'a, Message> {
     if pieces.is_empty() {
-        return text("").size(BODY).into();
+        return text("").size(body_px()).into();
     }
     let (spans, size) = paint_spans(pieces);
     let mut rich = iced::widget::rich_text(spans)
         .size(size)
-        .line_height(LEADING)
-        .font(sans());
+        .line_height(leading())
+        .font(body_font());
     if fill {
         rich = rich
             .width(Length::Fill)
@@ -5645,8 +5676,8 @@ fn hit_byte(pieces: &[Piece], fill: bool, bounds: Size, point: iced::Point) -> u
             content: spans.as_slice(),
             bounds: Size::new(width, bounds.height.max(1.0)),
             size: size.into(),
-            line_height: iced::advanced::text::LineHeight::Relative(LEADING),
-            font: sans(),
+            line_height: iced::advanced::text::LineHeight::Relative(leading()),
+            font: body_font(),
             align_x: iced::advanced::text::Alignment::Left,
             align_y: iced::alignment::Vertical::Top,
             shaping: iced::advanced::text::Shaping::Advanced,
@@ -5761,7 +5792,7 @@ fn active_line<'a>(
         .id(iced::widget::Id::new("note-body"))
         .padding(Padding::ZERO)
         .size(look.size)
-        .line_height(LEADING)
+        .line_height(leading())
         .font(look.font)
         .wrapping(if wrap_editor {
             iced::advanced::text::Wrapping::Word
@@ -5809,7 +5840,7 @@ fn active_line<'a>(
         }
         .into()
     };
-    let gap = space().width(Length::Fill).height(look.size * LEADING);
+    let gap = space().width(Length::Fill).height(look.size * leading());
     let inner = row![
         rich_of(&prefix, false, false, false),
         edited,
@@ -5909,7 +5940,7 @@ fn settled_line(
     };
     let size = shown
         .iter()
-        .fold(BODY, |size, piece| size.max(piece.look.size));
+        .fold(body_px(), |size, piece| size.max(piece.look.size));
     let text = rich_of(&shown, true, true, dragging);
     let lead = lead(line);
     let quoted = quote_end(line).is_some();
@@ -6279,9 +6310,9 @@ fn line_face(line: &str) -> (Font, f32) {
         return (font, heading_px(level));
     }
     if is_table_line(line) {
-        return (Font::MONOSPACE, BODY);
+        return (Font::MONOSPACE, body_px());
     }
-    (sans(), BODY)
+    (body_font(), body_px())
 }
 
 /// How far a task is moved in from the left edge, a step for each two spaces it is indented.
@@ -6673,7 +6704,7 @@ fn text_width(sample: &str, font: Font, size: f32) -> f32 {
                 content: sample,
                 bounds: Size::new(10_000.0, 10_000.0),
                 size: size.into(),
-                line_height: iced::advanced::text::LineHeight::Relative(LEADING),
+                line_height: iced::advanced::text::LineHeight::Relative(leading()),
                 font,
                 align_x: iced::advanced::text::Alignment::Left,
                 align_y: iced::alignment::Vertical::Top,
@@ -6703,9 +6734,11 @@ fn selection_color(dark: bool) -> Color {
 fn quote_row(inner: Element<'_, Message>, size: f32, dark: bool) -> Element<'_, Message> {
     let paint = accent(dark);
     row![
-        container(space().width(3).height(size * LEADING)).style(move |_theme| container::Style {
-            background: Some(Background::Color(paint)),
-            ..container::Style::default()
+        container(space().width(3).height(size * leading())).style(move |_theme| {
+            container::Style {
+                background: Some(Background::Color(paint)),
+                ..container::Style::default()
+            }
         }),
         inner,
     ]
@@ -7034,7 +7067,7 @@ fn hit_sample(sample: &str, font: Font, size: f32, bounds: Size, point: iced::Po
             content: sample,
             bounds: Size::new(bounds.width.max(1.0), bounds.height.max(1.0)),
             size: size.into(),
-            line_height: iced::advanced::text::LineHeight::Relative(LEADING),
+            line_height: iced::advanced::text::LineHeight::Relative(leading()),
             font,
             align_x: iced::advanced::text::Alignment::Left,
             align_y: iced::alignment::Vertical::Top,
@@ -7084,7 +7117,7 @@ impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Fitted<'
                 content: self.sample.as_str(),
                 bounds: Size::new(10_000.0, 10_000.0),
                 size: self.size.into(),
-                line_height: iced::advanced::text::LineHeight::Relative(LEADING),
+                line_height: iced::advanced::text::LineHeight::Relative(leading()),
                 font: self.font,
                 align_x: iced::advanced::text::Alignment::Left,
                 align_y: iced::alignment::Vertical::Top,
@@ -9124,6 +9157,23 @@ mod tests {
         let (font, _) = super::line_face("| a | b |");
         assert_eq!(font, iced::Font::MONOSPACE);
         assert_ne!(super::line_face("not a | table").0, iced::Font::MONOSPACE);
+    }
+
+    #[test]
+    fn the_size_and_spacing_of_the_page_follow_the_settings_and_headings_follow_the_body() {
+        use super::{heading_px, leading, line_px, set_look};
+        // Nothing set: the look it always had.
+        assert!((line_px("words") - 17.0 * 1.45).abs() < 0.01);
+        set_look(22.0, 1.3, true);
+        assert!((line_px("words") - 22.0 * 1.3).abs() < 0.01);
+        assert!((leading() - 1.3).abs() < f32::EPSILON);
+        // A heading grows with the body, and stays above it.
+        assert!((heading_px(1) - 28.0 * 22.0 / 17.0).abs() < 0.01);
+        assert!(heading_px(1) > heading_px(2) && heading_px(2) > 22.0 - 0.1);
+        // The sizes are held to what is legible.
+        set_look(2.0, 9.0, false);
+        assert!((line_px("words") - 10.0 * 2.5).abs() < 0.01);
+        set_look(17.0, 1.45, false);
     }
 
     #[test]

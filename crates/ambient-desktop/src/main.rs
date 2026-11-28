@@ -44,6 +44,9 @@ const SANS_BYTES: &[u8] = include_bytes!("../fonts/DMSans-Regular.ttf");
 const SANS_BOLD_BYTES: &[u8] = include_bytes!("../fonts/DMSans-Bold.ttf");
 const SANS_ITALIC_BYTES: &[u8] = include_bytes!("../fonts/DMSans-Italic.ttf");
 const SERIF_BYTES: &[u8] = include_bytes!("../fonts/CrimsonPro-Regular.ttf");
+const SERIF_BOLD_BYTES: &[u8] = include_bytes!("../fonts/CrimsonPro-Bold.ttf");
+const SERIF_ITALIC_BYTES: &[u8] = include_bytes!("../fonts/CrimsonPro-Italic.ttf");
+const SERIF_BOLD_ITALIC_BYTES: &[u8] = include_bytes!("../fonts/CrimsonPro-BoldItalic.ttf");
 
 fn sans() -> Font {
     Font::with_name("DM Sans 9pt")
@@ -53,17 +56,33 @@ fn serif() -> Font {
     Font::with_name("Crimson Pro")
 }
 
+/// The notebook folder: the first thing on the command line, or `notebook` here.
+fn notebook_dir() -> PathBuf {
+    std::env::args()
+        .nth(1)
+        .map_or_else(|| PathBuf::from("notebook"), PathBuf::from)
+}
+
 fn main() -> iced::Result {
-    iced::application(App::boot, App::update, App::view)
+    // The window opens where and how big it was left, if that was kept and makes sense.
+    let place = profile::load_window(&notebook_dir());
+    let size = place.map_or((1280.0, 820.0), |place| (place.width, place.height));
+    let mut app = iced::application(App::boot, App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)
-        .window_size((1280.0, 820.0))
-        .theme(theme)
+        .window_size(size);
+    if let Some((x, y)) = place.and_then(|place| place.at) {
+        app = app.position(iced::window::Position::Specific(iced::Point::new(x, y)));
+    }
+    app.theme(theme)
         .default_font(sans())
         .font(SANS_BYTES)
         .font(SANS_BOLD_BYTES)
         .font(SANS_ITALIC_BYTES)
         .font(SERIF_BYTES)
+        .font(SERIF_BOLD_BYTES)
+        .font(SERIF_ITALIC_BYTES)
+        .font(SERIF_BOLD_ITALIC_BYTES)
         .run()
 }
 
@@ -303,6 +322,11 @@ struct App {
     subtask_text: String,
     /// Add the task as typed, with no dates or priority read out of the words.
     quick_literal: bool,
+    /// How the writing page looks, and where the window is, for keeping.
+    writing: profile::Writing,
+    win_at: Option<(f32, f32)>,
+    win_armed: bool,
+    win_token: u64,
     props_open: bool,
     graph_cam: GraphCam,
     /// The paragraph under the caret is the only one at full strength. Focus mode only.
@@ -425,6 +449,8 @@ enum Wake {
     Search(u64),
     /// The last scroll was a moment ago, so the scrollbar can go away.
     Scroll(u64),
+    /// The window stopped moving or changing size a moment ago, so where it is can be kept.
+    Window(u64),
 }
 
 #[derive(Clone, Debug)]
@@ -572,6 +598,9 @@ enum Message {
     LineDraft(String),
     FinishOnboarding,
     PickAppearance(profile::Appearance),
+    PickWriting(WritingPick),
+    /// The window was moved to this corner.
+    Moved(iced::Point),
     CallDraft(String),
     AliasDraft(String, String),
     /// The pencil beside a conversation's name: start typing it, or stop.
@@ -1150,10 +1179,7 @@ enum WelcomeStep {
 
 impl App {
     fn boot() -> (Self, Task<Message>) {
-        let dir = std::env::args()
-            .nth(1)
-            .map_or_else(|| PathBuf::from("notebook"), PathBuf::from);
-        Self::at(dir)
+        Self::at(notebook_dir())
     }
 
     /// The app for one folder. A test uses this with a folder of its own.
@@ -1317,6 +1343,10 @@ impl App {
             subtask_for: None,
             subtask_text: String::new(),
             quick_literal: false,
+            writing: profile::Writing::default(),
+            win_at: None,
+            win_armed: false,
+            win_token: 0,
             props_open: false,
             graph_cam: GraphCam::default(),
             spotlight: false,
@@ -1382,6 +1412,8 @@ impl App {
         app.hour12 = saved.hour12;
         clock::set_hour12(saved.hour12);
         app.week_monday = saved.week_monday;
+        app.writing = saved.writing;
+        app.apply_writing();
         app.home_zone.clone_from(&saved.home_zone);
         app.system_dark = profile::system_is_dark();
         for (id, name) in profile::load_names(&app.dir) {
@@ -1438,6 +1470,12 @@ impl App {
         }
         if app.overlay_open() {
             parts.push(iced::event::listen_with(overlay_key));
+        }
+        if app.win_armed {
+            parts.push(iced::Subscription::run_with(
+                Wake::Window(app.win_token),
+                wake_stream,
+            ));
         }
         if app.breeze_on() {
             parts.push(
@@ -2034,6 +2072,7 @@ impl App {
                 Task::none()
             }
             Message::Resized(size) => {
+                self.arm_window();
                 let was_compact = self.compact();
                 let was_beside = self.side_by_side_context();
                 self.size = size;
@@ -2193,6 +2232,11 @@ impl App {
                     }
                     Task::none()
                 }
+                Wake::Window(token) if self.win_armed && token == self.win_token => {
+                    self.win_armed = false;
+                    self.remember_window();
+                    Task::none()
+                }
                 Wake::Scroll(token) if self.scroll_armed && token == self.scroll_token => {
                     // Handling the wake redraws, and the style sees whether the last scroll is
                     // old, so the thumb goes. If the pane is still moving, look again later.
@@ -2204,7 +2248,9 @@ impl App {
                     }
                     Task::none()
                 }
-                Wake::Pause(_) | Wake::Search(_) | Wake::Scroll(_) => Task::none(),
+                Wake::Pause(_) | Wake::Search(_) | Wake::Scroll(_) | Wake::Window(_) => {
+                    Task::none()
+                }
             },
             Message::Scrolled => {
                 self.scroll_token = self.scroll_token.wrapping_add(1);
@@ -2235,6 +2281,22 @@ impl App {
                 Task::none()
             }
             Message::FinishOnboarding => self.finish_onboarding(),
+            Message::PickWriting(pick) => {
+                match pick {
+                    WritingPick::Font(font) => self.writing.font = font,
+                    WritingPick::Size(size) => self.writing.size = size,
+                    WritingPick::Width(width) => self.writing.width = width,
+                    WritingPick::Density(density) => self.writing.density = density,
+                }
+                self.apply_writing();
+                self.persist_profile();
+                Task::none()
+            }
+            Message::Moved(at) => {
+                self.win_at = Some((at.x, at.y));
+                self.arm_window();
+                Task::none()
+            }
             Message::PickAppearance(appearance) => {
                 self.appearance = appearance;
                 self.persist_profile();
@@ -8548,7 +8610,7 @@ impl App {
 
     /// The writing column. It grows with the middle pane, and stops at a readable measure.
     fn writing_column(&self) -> f32 {
-        self.pane_inner().min(720.0)
+        self.pane_inner().min(self.writing.width.px())
     }
 
     /// Where a paragraph wraps. A little inside the column, so the scrollbar is not the margin.
@@ -8979,6 +9041,38 @@ impl App {
 
     /// Put a line of markdown, a picture or a file, at the caret. A line of its own: it starts on
     /// a new line unless the caret is at the start of one.
+    /// Make the page look as the settings say: the size, the line height, and the typeface.
+    fn apply_writing(&self) {
+        markdown::set_look(
+            self.writing.size.px(),
+            self.writing.density.leading(),
+            self.writing.font == profile::WriteFont::Serif,
+        );
+    }
+
+    /// The window moved or changed size. It is kept a moment after it stops.
+    fn arm_window(&mut self) {
+        if !self.win_armed {
+            self.win_armed = true;
+            self.win_token = self.win_token.wrapping_add(1);
+        }
+    }
+
+    fn remember_window(&mut self) {
+        let place = profile::WindowPlace {
+            width: self.size.width,
+            height: self.size.height,
+            at: self.win_at,
+        };
+        // A window the program was never asked to size, such as a test's, is not kept.
+        if self.size.width < 1.0 || self.size.height < 1.0 {
+            return;
+        }
+        if let Err(err) = profile::store_window(&self.dir, place) {
+            self.say(&err);
+        }
+    }
+
     /// Change the table the caret is in. Nothing happens when it is not in one.
     fn table_op(&mut self, op: table::Op) -> Task<Message> {
         let Some(change) = markdown::table_change(&self.body.text(), &self.body.cursor(), op)
@@ -11371,6 +11465,7 @@ impl App {
             hour12: self.hour12,
             week_monday: self.week_monday,
             home_zone: self.home_zone.clone(),
+            writing: self.writing,
         };
         if let Err(err) = profile::store_profile(&self.dir, &profile) {
             self.message = err;
@@ -11861,6 +11956,7 @@ impl App {
                         Self::sheet_title("Settings"),
                         self.card_section(),
                         self.appearance_section(),
+                        self.writing_section(),
                         self.time_section(),
                         self.devices_sheet(),
                         self.recovery_sheet(),
@@ -11982,6 +12078,106 @@ impl App {
                 self.appearance_row(),
             ]
             .spacing(12)
+            .into(),
+        )
+    }
+
+    /// How the writing page looks: the typeface, how big, how wide, and how close the lines are.
+    fn writing_section(&self) -> Element<'_, Message> {
+        use profile::{Density, WriteFont, WriteSize, WriteWidth};
+        let ink = self.ink();
+        let w = self.writing;
+        let pick = |label: &'static str, on: bool, pick: WritingPick| {
+            choice_button(label, on, Message::PickWriting(pick))
+        };
+        let label = |words: &'static str| text(words).size(13).color(ink.muted);
+        let sample = text("The quick brown fox jumps over the lazy dog.")
+            .font(if w.font == WriteFont::Serif {
+                serif()
+            } else {
+                sans()
+            })
+            .size(w.size.px());
+        settings_card(
+            "Writing",
+            column![
+                text("How a note looks as you write it. It does not change the notes.")
+                    .size(14)
+                    .color(ink.muted),
+                label("Typeface"),
+                row![
+                    pick(
+                        "Sans",
+                        w.font == WriteFont::Sans,
+                        WritingPick::Font(WriteFont::Sans)
+                    ),
+                    pick(
+                        "Serif",
+                        w.font == WriteFont::Serif,
+                        WritingPick::Font(WriteFont::Serif)
+                    ),
+                ]
+                .spacing(8),
+                label("Text size"),
+                row![
+                    pick(
+                        "Small",
+                        w.size == WriteSize::Small,
+                        WritingPick::Size(WriteSize::Small)
+                    ),
+                    pick(
+                        "Medium",
+                        w.size == WriteSize::Medium,
+                        WritingPick::Size(WriteSize::Medium)
+                    ),
+                    pick(
+                        "Large",
+                        w.size == WriteSize::Large,
+                        WritingPick::Size(WriteSize::Large)
+                    ),
+                    pick(
+                        "Largest",
+                        w.size == WriteSize::Largest,
+                        WritingPick::Size(WriteSize::Largest)
+                    ),
+                ]
+                .spacing(8),
+                label("Line width"),
+                row![
+                    pick(
+                        "Narrow",
+                        w.width == WriteWidth::Narrow,
+                        WritingPick::Width(WriteWidth::Narrow)
+                    ),
+                    pick(
+                        "Medium",
+                        w.width == WriteWidth::Medium,
+                        WritingPick::Width(WriteWidth::Medium)
+                    ),
+                    pick(
+                        "Wide",
+                        w.width == WriteWidth::Wide,
+                        WritingPick::Width(WriteWidth::Wide)
+                    ),
+                ]
+                .spacing(8),
+                label("Line spacing"),
+                row![
+                    pick(
+                        "Comfortable",
+                        w.density == Density::Comfortable,
+                        WritingPick::Density(Density::Comfortable)
+                    ),
+                    pick(
+                        "Compact",
+                        w.density == Density::Compact,
+                        WritingPick::Density(Density::Compact)
+                    ),
+                ]
+                .spacing(8),
+                sample,
+            ]
+            .spacing(10)
             .into(),
         )
     }
@@ -12375,6 +12571,7 @@ fn wake_stream(wake: &Wake) -> iced::futures::stream::BoxStream<'static, Message
         Wake::Pause(_) => Duration::from_millis(700),
         Wake::Search(_) => Duration::from_millis(200),
         Wake::Scroll(_) => SCROLL_SHOWN + Duration::from_millis(200),
+        Wake::Window(_) => Duration::from_millis(800),
     };
     let fired = *wake;
     iced::futures::stream::once(async move {
@@ -14265,6 +14462,7 @@ fn window_event(
         iced::Event::Window(
             iced::window::Event::Resized(size) | iced::window::Event::Opened { size, .. },
         ) => Some(Message::Resized(size)),
+        iced::Event::Window(iced::window::Event::Moved(at)) => Some(Message::Moved(at)),
         iced::Event::Window(iced::window::Event::FileDropped(path)) => {
             Some(Message::FileDropped(path))
         }
@@ -14410,6 +14608,15 @@ fn snoozed(current: Option<due::Due>, to: SnoozeTo, today: dates::Date, minutes:
 
 /// The note the habits are written in.
 const HABITS_NOTE: &str = "Habits";
+
+/// One choice made in the writing settings.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WritingPick {
+    Font(profile::WriteFont),
+    Size(profile::WriteSize),
+    Width(profile::WriteWidth),
+    Density(profile::Density),
+}
 
 /// What the palette offers while the caret is in a table.
 const TABLE_ACTIONS: [(&str, &str, table::Op); 5] = [
@@ -19191,6 +19398,78 @@ mod app_tests {
             app.body.text()
         );
         drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_writing_page_looks_as_the_settings_say_and_the_choice_is_kept() {
+        use super::{WritingPick, profile};
+        let _turn = one_at_a_time();
+        let dir = folder("writing-look");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::ShowSettings);
+        drop(app.view());
+        let before = app.writing_column();
+        let _ = app.update(Message::PickWriting(WritingPick::Width(
+            profile::WriteWidth::Narrow,
+        )));
+        assert!(app.writing_column() < before, "a narrower line");
+        let _ = app.update(Message::PickWriting(WritingPick::Width(
+            profile::WriteWidth::Wide,
+        )));
+        assert!(app.writing_column() > before, "a wider one");
+        let _ = app.update(Message::PickWriting(WritingPick::Size(
+            profile::WriteSize::Largest,
+        )));
+        let _ = app.update(Message::PickWriting(WritingPick::Font(
+            profile::WriteFont::Serif,
+        )));
+        let _ = app.update(Message::PickWriting(WritingPick::Density(
+            profile::Density::Compact,
+        )));
+        assert_eq!(app.writing.size, profile::WriteSize::Largest);
+        drop(app.view());
+        let _ = app.update(Message::ShowNotes);
+        drop(app.view());
+        // It is in the settings file, and a new window on the folder is set the same way.
+        let kept = profile::load_profile(&dir).writing;
+        assert_eq!(kept, app.writing);
+        let (again, _) = App::at(dir.clone());
+        assert_eq!(again.writing, kept);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn where_the_window_is_is_kept_after_it_stops_and_not_for_a_window_with_no_size() {
+        use super::{Wake, profile};
+        let _turn = one_at_a_time();
+        let dir = folder("window-kept");
+        let mut app = open_app(&dir);
+        let _ = app.update(Message::Resized(iced::Size::new(1010.0, 640.0)));
+        let _ = app.update(Message::Moved(iced::Point::new(30.0, 50.0)));
+        assert!(app.win_armed);
+        assert!(
+            profile::load_window(&dir).is_none(),
+            "nothing is written while it moves"
+        );
+        // A wake from an earlier time is not this one.
+        let stale = app.win_token.wrapping_sub(1);
+        let _ = app.update(Message::Woke(Wake::Window(stale)));
+        assert!(app.win_armed && profile::load_window(&dir).is_none());
+        let _ = app.update(Message::Woke(Wake::Window(app.win_token)));
+        assert!(!app.win_armed);
+        let place = profile::load_window(&dir).expect("kept");
+        assert_eq!(
+            (place.width, place.height, place.at),
+            (1010.0, 640.0, Some((30.0, 50.0)))
+        );
+        // Moving again arms it again, and a window of no size is not written over it.
+        let _ = app.update(Message::Moved(iced::Point::new(70.0, 90.0)));
+        assert!(app.win_armed);
+        let _ = app.update(Message::Resized(iced::Size::new(0.0, 0.0)));
+        let _ = app.update(Message::Woke(Wake::Window(app.win_token)));
+        assert_eq!(profile::load_window(&dir).map(|p| p.width), Some(1010.0));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
