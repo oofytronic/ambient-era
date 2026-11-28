@@ -36,6 +36,11 @@ These are not for an agent to settle.
 - **The graph.** It lays out once and does not animate, pan, or zoom. Past thirty notes the titles are shown only on hover or for the open note. A click opens a note. Only the top of a group path is a circle, so `Novel/Part 1` is not a circle inside `Novel`. There is no filter, and no way to show only one group.
 - **Reading a group** is in title order. There is no hand-set order, and no per-group word count.
 
+## The web, after Linux and Mac
+
+- **A web client is wanted, later.** The order is the Linux window, then the Mac app, then the web. See the roadmap section "The web, later, in earnest". Keep `just wasm-check` passing so nothing closes the door.
+- **The desktop window cannot just be recompiled for it.** It reads and writes a folder, runs threads, and asks the system for files. A web client needs the core in the browser, storage in the browser, and a way to trust the page. The spike is the third in `docs/STACK.md`.
+
 ## Platforms, first step done
 
 See [platforms.md](platforms.md).
@@ -107,6 +112,13 @@ See [platforms.md](platforms.md).
 - **No reminders and no timeline.** A habit with a time of day is not announced, and there is no day view of habits and tasks together. Both need the system's notifications or a bigger piece of design.
 - **A habit with a count asks for it in one day.** There is no "per week" total for counts.
 - **Removing a habit keeps its check-ins,** so adding it again brings them back. There is no way yet to erase them from the window.
+
+## Export and print
+
+- **There is no PDF writer.** A page is opened in the browser and printed from there. Page breaks, headers, and fonts are the browser's.
+- **The converter reads the common Markdown the editor draws,** not all of CommonMark: no footnotes, no math, no raw HTML (it is shown as text), and no reference-style links. Task due words stay as written.
+- **Exports are readable text with no lock,** in `export/`, which a backup leaves out. A person who copies the folder elsewhere has copied unlocked notes.
+- **Files that notes point at stay on this computer** and are not synced. An export carries them, a second computer does not have them.
 
 ## Offered, not built
 

@@ -4,6 +4,14 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — a group or a note leaves as one file, or as a page to print
+
+A group can be exported as one Markdown file or one page, in the order it is read in, and so can the open note. A page is opened in the browser, and printing it there, with Save as PDF, is how a PDF is made. There is no PDF writer in the window and no new dependency. The page is made by a small converter in the program, which escapes every word, keeps only safe links, and draws only pictures it copied. The files and pictures a note points at are copied beside the export. No wire or file format changed.
+
+## 2026-12-01 — the web is for after Linux and Mac, and it is a real item
+
+The owner asked why there is no web version, and decided: finish the Linux window and the Mac app first, then take the web seriously. The roadmap, `STACK.md`, and the open items now say so. No code changed. The protocol crates still have to compile for the browser.
+
 ## 2026-11-30 — habits, phase one
 
 Habits are in the Tasks tab. A habit is a line in a note called Habits, so it is text and a note like any other. It can be every day, some weekdays, or some days a week, and it can ask for a count a day, like eight glasses. Today shows the habits that are asked for, each with a round button. A Habits view shows the week as seven dots, how the last seven days went, and a month to look back over and fill in. Check-ins are kept on this computer only. How they should sync is not decided, and nothing was built that would make it harder to decide. There is no visual day timeline and no reminders yet.

@@ -292,6 +292,12 @@ fn every_screen_lays_out_and_draws_at_every_width() {
             let _ = app.update(Message::CloseOverlays);
         }
         draw_tasks_and_habits(&mut app, &mut screen, size);
+        // A group in view, with its export buttons in the list.
+        app.catalog = vec![summary("a", &["Novel"]), summary("b", &["Novel/Part 1"])];
+        let _ = app.update(Message::ShowNotes);
+        let _ = app.update(Message::PickTag(Some("novel".to_owned())));
+        screen.draw(&app, size);
+        let _ = app.update(Message::PickTag(None));
         // The graph, with a group in view and zoomed in, and the panel with its list of facts.
         let _ = app.update(Message::ShowNotes);
         let _ = app.update(Message::ToggleGraph);

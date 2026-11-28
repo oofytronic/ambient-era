@@ -84,6 +84,10 @@ Each row is a usable product. None of them is permission to start early.
 | **v0.9** | An independent review of the protocol and the implementation. Findings fixed in public. | Calling the review a formality. | v1.0 cannot claim the threat model without this. |
 | **v1.0** | A local agent that is a delegated key and a client of the v0.4 grants. Tipping through an external wallet. The protocol version frozen. | An agent in a shared Space without every member's consent. A wallet inside the app. An orchestrator that competes with vendor bots. | The thesis: private conversation, owned writing, and a public presence on one identity you can take elsewhere. |
 
+## The web, later, in earnest
+
+The owner wants a web version, and has chosen to finish the Linux window first and the Mac app second. It is a real item for after those two, not a someday. What it needs is already written in [docs/STACK.md](docs/STACK.md) (the PWA, section 6, and the platform realities, section 7): the core in the browser, a notebook kept in the browser's file storage, a key wrapped by a passkey, encrypted local search decided before web search ships, and a way to trust the page, such as reproducible builds and a bundle anyone can self-host. Its first step is the third spike in `docs/STACK.md`: run the core in a browser, survive a reload and two tabs. Protocol crates must keep passing `just wasm-check` until then, so the door stays open. The old plan of a Dioxus web client as the first UI is out of date. The first UI is the Iced window.
+
 ## After 1.0
 
 Themes only. They are not scheduled, and they do not change v0.1 or v0.2.

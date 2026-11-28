@@ -27,6 +27,7 @@ use qrcode::QrCode;
 mod clock;
 mod dates;
 mod due;
+mod export;
 mod files;
 mod habit_view;
 mod habits;
@@ -744,6 +745,10 @@ enum Message {
     SlideTick,
     WipeDraft(String),
     ExportNotes,
+    /// The group in view as one Markdown file or one page to print.
+    ExportGroup(export::Kind),
+    /// The open note as a Markdown file or a page to print.
+    ExportNote(export::Kind),
     ConfirmWipe,
     Undo,
     Redo,
@@ -2782,6 +2787,14 @@ impl App {
                 Task::none()
             }
             Message::ExportNotes => self.export_notes(),
+            Message::ExportGroup(kind) => {
+                self.export_group(kind);
+                Task::none()
+            }
+            Message::ExportNote(kind) => {
+                self.export_open_note(kind);
+                Task::none()
+            }
             Message::ConfirmWipe => self.wipe_notebook(),
             Message::Undo => {
                 self.undo_note();
@@ -3643,6 +3656,42 @@ impl App {
         line.into()
     }
 
+    /// What shows above a group's notes when it is the one in view: a way back to all of them, a
+    /// way to read it through, and a way to take it out as one file.
+    fn group_banner(&self, tag: &str) -> Element<'_, Message> {
+        let ink = self.ink();
+        column![
+            button(
+                row![
+                    text(format!("In {tag}")).size(13).width(Fill),
+                    text("Show all").size(12).color(ink.muted),
+                ]
+                .spacing(6),
+            )
+            .width(Fill)
+            .padding([4.0, 8.0])
+            .on_press(Message::PickTag(Some(tag.to_owned())))
+            .style(list_row(true)),
+            ghost_label(
+                "Read this group, one note after another",
+                Message::ToggleRead,
+            ),
+            row![
+                ghost_label(
+                    "Export as Markdown",
+                    Message::ExportGroup(export::Kind::Markdown)
+                ),
+                ghost_label(
+                    "Print or save as PDF",
+                    Message::ExportGroup(export::Kind::Page)
+                ),
+            ]
+            .spacing(4),
+        ]
+        .spacing(2)
+        .into()
+    }
+
     /// One note in the list, `depth` groups in.
     /// The rows under the search field: groups and notes, or the matches.
     fn list_rows(&self) -> iced::widget::Column<'_, Message> {
@@ -3698,23 +3747,7 @@ impl App {
             }
         } else {
             if let Some(tag) = &self.tag {
-                list = list.push(
-                    button(
-                        row![
-                            text(format!("In {tag}")).size(13).width(Fill),
-                            text("Show all").size(12).color(ink.muted),
-                        ]
-                        .spacing(6),
-                    )
-                    .width(Fill)
-                    .padding([4.0, 8.0])
-                    .on_press(Message::PickTag(Some(tag.clone())))
-                    .style(list_row(true)),
-                );
-                list = list.push(ghost_label(
-                    "Read this group, one note after another",
-                    Message::ToggleRead,
-                ));
+                list = list.push(self.group_banner(tag));
             }
             // One group in view: its notes in the order set here, and movable.
             let key = self
@@ -5742,6 +5775,25 @@ impl App {
             ("Focus mode", "Ctrl+.", Message::ToggleFocus),
             ("Switch light and dark", "", Message::ToggleTheme),
         ];
+        if self.tag.is_some() {
+            actions.push((
+                "Export this group as Markdown",
+                "One file, in order",
+                Message::ExportGroup(export::Kind::Markdown),
+            ));
+            actions.push((
+                "Print this group or save it as PDF",
+                "One page, in order",
+                Message::ExportGroup(export::Kind::Page),
+            ));
+        }
+        if self.selected.is_some() {
+            actions.push((
+                "Print this note or save it as PDF",
+                "One page",
+                Message::ExportNote(export::Kind::Page),
+            ));
+        }
         if let Some(group) = &self.tag {
             actions.push((
                 "Rename or merge this group",
@@ -9530,6 +9582,14 @@ impl App {
         }
         if has_words {
             block = block.push(action_fill("Send to a chat", Message::SendNoteToChat));
+            block = block.push(ghost_label(
+                "Export as Markdown",
+                Message::ExportNote(export::Kind::Markdown),
+            ));
+            block = block.push(ghost_label(
+                "Print or save as PDF",
+                Message::ExportNote(export::Kind::Page),
+            ));
         }
         if saved || self.editor_dirty() {
             block = block.push(ghost_label(
@@ -9744,27 +9804,22 @@ impl App {
         found
     }
 
-    fn toggle_read(&mut self) {
-        if self.reading {
-            self.reading = false;
-            return;
-        }
-        let Some(group) = self.tag.clone() else {
-            return;
-        };
+    /// The notes of a group and the groups inside it, one after another: in the order set by hand
+    /// for the group, then by title. What reading the group shows and what exporting it writes.
+    fn group_chapters(&self, group: &str) -> Vec<Chapter> {
         let mut members: Vec<(String, String)> = self
             .catalog
             .iter()
-            .filter(|note| !is_tasks_note(note) && in_group(&note.tags, &group))
+            .filter(|note| !is_tasks_note(note) && in_group(&note.tags, group))
             .map(|note| (note.id.clone(), note.title.clone()))
             .collect();
         order_ids(
             &mut members,
             self.orders
-                .get(&group_key(&tag_path(&group)))
+                .get(&group_key(&tag_path(group)))
                 .map_or(&[][..], Vec::as_slice),
         );
-        let chapters: Vec<Chapter> = members
+        members
             .into_iter()
             .map(|(id, title)| {
                 let body = self
@@ -9780,7 +9835,84 @@ impl App {
                     body,
                 }
             })
+            .collect()
+    }
+
+    /// Write the group in view as one file, and for a page open it, so it can be printed.
+    fn export_group(&mut self, kind: export::Kind) {
+        let Some(group) = self.tag.clone() else {
+            return;
+        };
+        let pieces: Vec<export::Piece> = self
+            .group_chapters(&group)
+            .into_iter()
+            .map(|chapter| export::Piece {
+                title: chapter.name,
+                body: chapter.body,
+            })
             .collect();
+        if pieces.is_empty() {
+            self.say("Nothing in this group to export.");
+            return;
+        }
+        // The name as it was written in the tags, with its capitals, and not the lowercase key.
+        let shown = self.group_display(&group_key(&tag_path(&group)));
+        let name = tag_path(&shown)
+            .last()
+            .map_or_else(|| shown.clone(), |last| (*last).to_owned());
+        self.finish_export(export::write(&self.dir, &name, &pieces, true, kind), kind);
+    }
+
+    /// Write the open note, as it is in the window now, as one file.
+    fn export_open_note(&mut self, kind: export::Kind) {
+        let body = self.body.text();
+        if body.trim().is_empty() && self.title_text.trim().is_empty() {
+            self.say("Nothing in this note to export.");
+            return;
+        }
+        let title = self.title_text.clone();
+        let name = if title.trim().is_empty() {
+            "note".to_owned()
+        } else {
+            title.clone()
+        };
+        let pieces = [export::Piece { title, body }];
+        self.finish_export(export::write(&self.dir, &name, &pieces, false, kind), kind);
+    }
+
+    fn finish_export(&mut self, result: Result<PathBuf, String>, kind: export::Kind) {
+        let path = match result {
+            Ok(path) => path,
+            Err(err) => {
+                self.say(&err);
+                return;
+            }
+        };
+        if kind == export::Kind::Page {
+            // The page is opened in the browser. Printing from there is how a PDF is made.
+            #[cfg(not(test))]
+            if let Err(err) = files::open_with_system(&path) {
+                self.say(&err);
+                return;
+            }
+            self.say("Opened in your browser. Print it and choose Save as PDF. The export is readable text with no lock.");
+        } else {
+            self.say(&format!(
+                "Exported to {}. It is readable text with no lock.",
+                path.display()
+            ));
+        }
+    }
+
+    fn toggle_read(&mut self) {
+        if self.reading {
+            self.reading = false;
+            return;
+        }
+        let Some(group) = self.tag.clone() else {
+            return;
+        };
+        let chapters = self.group_chapters(&group);
         if chapters.is_empty() {
             return;
         }
@@ -18770,6 +18902,70 @@ mod app_tests {
         // Edit in the note opens it on the habit's line.
         let _ = app.update(Message::HabitEdit("run".to_owned()));
         assert_eq!(app.selected.as_deref(), Some(id.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_is_exported_in_its_order_as_markdown_or_a_page_and_so_is_a_note() {
+        let _turn = one_at_a_time();
+        let dir = folder("export-group");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let tagged = |words: &str, tags: &[&str]| {
+            let tags: Vec<String> = tags.iter().map(|tag| (*tag).to_owned()).collect();
+            ambient_cli::join_note_tags(words, &tags)
+        };
+        let (a, _) =
+            write_snapshot(&dir, None, "Alpha", &tagged("first words", &["Book"])).expect("note");
+        let (b, _) = write_snapshot(
+            &dir,
+            None,
+            "Beta",
+            &tagged("# Inside\nsecond words", &["Book/Part 1"]),
+        )
+        .expect("note");
+        let (c, _) = write_snapshot(
+            &dir,
+            None,
+            "Gamma",
+            &tagged("third <b>words</b>", &["Book"]),
+        )
+        .expect("note");
+        let _ = write_snapshot(&dir, None, "Other", &tagged("not in it", &["Elsewhere"]))
+            .expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        // Nothing in view: nothing happens. In view, the order set by hand is the order written.
+        let _ = app.update(Message::ExportGroup(super::export::Kind::Markdown));
+        assert!(!dir.join("export").exists());
+        let _ = app.update(Message::PickTag(Some("book".to_owned())));
+        app.orders.insert("book".to_owned(), vec![c, a, b]);
+        let _ = app.update(Message::ExportGroup(super::export::Kind::Markdown));
+        let text = std::fs::read_to_string(dir.join("export/Book.md")).expect("markdown");
+        let at = |word: &str| text.find(word).unwrap_or(usize::MAX);
+        assert!(
+            at("Gamma") < at("Alpha") && at("Alpha") < at("Beta"),
+            "{text}"
+        );
+        assert!(text.starts_with("# Book\n\n## Gamma"), "{text}");
+        assert!(
+            !text.contains("not in it") && !text.contains("%%ambient"),
+            "{text}"
+        );
+        let _ = app.update(Message::ExportGroup(super::export::Kind::Page));
+        let page = std::fs::read_to_string(dir.join("export/Book.html")).expect("page");
+        assert!(
+            page.contains("third &lt;b&gt;words&lt;/b&gt;"),
+            "escaped: {page}"
+        );
+        assert!(page.contains("<h3>Inside</h3>"));
+        assert!(app.message.contains("Save as PDF"), "{}", app.message);
+        // The open note, as it is in the window now, edits not yet saved included.
+        let _ = app.update(Message::NewNote);
+        let _ = app.update(Message::TitleChanged("My Plan".to_owned()));
+        let _ = app.update(Message::ExportNote(super::export::Kind::Markdown));
+        let note = std::fs::read_to_string(dir.join("export/My-Plan.md")).expect("note");
+        assert_eq!(note, "# My Plan\n");
+        drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

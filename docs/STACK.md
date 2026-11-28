@@ -120,6 +120,7 @@ The same facade is the **capability API** that the local agent and, later, mini-
 ### Web: PWA
 - The fallback for a machine with no install. Not a second copy of the desktop app.
 - Not started. Key storage there is weaker than on a desktop, as in section 7.
+- The owner has decided it comes after the Linux window and the Mac app, and that it is to be taken seriously then. See the roadmap. Do not let a change to a protocol crate break `just wasm-check` in the meantime.
 
 ### Design system
 Design tokens (color, type scale, spacing, radii, motion) live once in `design/tokens/` as data and generate Rust constants, Swift, and Kotlin. Components are implemented per platform with each platform's idiom; behavior and naming stay aligned through a short written component spec.
