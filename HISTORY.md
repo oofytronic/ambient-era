@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-03 — the chat message box is one box, and the plus is a menu
+
+The message field and the buttons beside it are inside one rounded box. The plus opens a menu with Add a file and Cite a note, so the separate cite button is gone. Nothing but the layout changed.
+
 ## 2026-12-03 — the status controls move to the bottom of the left panel
 
 Settings, the light and dark switch, the saved mark, and the globe are now at the bottom of the left panel, and the top bar keeps the title and the message. If the panel is hidden they return to the top bar. While Settings is open no tab is shown as active. Nothing but the layout changed.

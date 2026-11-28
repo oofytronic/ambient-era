@@ -263,9 +263,19 @@ fn draw_tasks_and_habits(app: &mut App, screen: &mut Headless, size: Size) {
     app.habit_log.clear();
 }
 
-/// The backup choices and notice, the welcome step, and the controls at the bottom of the left
-/// panel, drawn at this size.
+/// The chat's message box with its add menu, the backup choices and notice, the welcome step, and
+/// the controls at the bottom of the left panel, drawn at this size.
 fn draw_backup_and_status(app: &mut App, screen: &mut Headless, size: Size) {
+    // The message box in the chat, one box, with its add menu open and then showing the notes.
+    app.catalog = vec![summary("a", &[]), summary("b", &[])];
+    let _ = app.update(Message::ShowChat);
+    screen.draw(app, size);
+    let _ = app.update(Message::ToggleAddMenu);
+    screen.draw(app, size);
+    let _ = app.update(Message::AddMenuCite);
+    screen.draw(app, size);
+    let _ = app.update(Message::ToggleAddMenu);
+    let _ = app.update(Message::ShowNotes);
     // The backup choices in Settings, the notice at the corner, and the welcome step.
     app.backup_plan = super::backups::Plan::RECOMMENDED;
     app.backup_problem =

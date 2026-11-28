@@ -432,6 +432,8 @@ struct App {
     /// Note cited by the next chat message.
     chat_cite: Option<(String, String)>,
     cite_open: bool,
+    /// The menu under the plus of the message box: add a file, or cite a note.
+    add_menu_open: bool,
     /// Note cited by the next task.
     task_cite: Option<(String, String)>,
     task_cite_open: bool,
@@ -509,7 +511,10 @@ enum Message {
     },
     CloseVersion,
     OpenCited(String),
-    ToggleChatCite,
+    ToggleAddMenu,
+    AddMenuFile,
+    AddMenuCite,
+    AddMenuBack,
     PickChatCite(String),
     ClearChatCite,
     ToggleTaskCite,
@@ -566,7 +571,6 @@ enum Message {
     ToggleTheme,
     Resized(Size),
     FileDropped(PathBuf),
-    PickFile,
     FilePicked(Result<PathBuf, String>),
     DropPending(usize),
     OpenPath(PathBuf),
@@ -1431,6 +1435,7 @@ impl App {
             version_wait: None,
             chat_cite: None,
             cite_open: false,
+            add_menu_open: false,
             task_cite: None,
             task_cite_open: false,
         };
@@ -1883,8 +1888,23 @@ impl App {
                 self.open_note_link(&name, version.as_deref());
                 Task::none()
             }
-            Message::ToggleChatCite => {
-                self.cite_open = !self.cite_open;
+            Message::ToggleAddMenu => {
+                self.add_menu_open = !self.add_menu_open;
+                self.cite_open = false;
+                Task::none()
+            }
+            Message::AddMenuFile => {
+                self.add_menu_open = false;
+                self.cite_open = false;
+                self.pick_file()
+            }
+            Message::AddMenuCite => {
+                self.add_menu_open = true;
+                self.cite_open = true;
+                Task::none()
+            }
+            Message::AddMenuBack => {
+                self.cite_open = false;
                 Task::none()
             }
             Message::PickChatCite(id) => {
@@ -2135,7 +2155,6 @@ impl App {
                 self.stage_file(path);
                 Task::none()
             }
-            Message::PickFile => self.pick_file(),
             Message::FilePicked(result) => {
                 match result {
                     Ok(path) => self.stage_file(path),
@@ -4247,21 +4266,73 @@ impl App {
         )
     }
 
-    fn chat_cite_button(&self) -> Element<'_, Message> {
+    /// The plus of the message box. It opens a small menu: add a file, or cite a note, and citing
+    /// shows the notes in the same menu with a way back.
+    fn add_button(&self) -> Element<'_, Message> {
+        let card = self.add_menu_open.then(|| {
+            if self.cite_open {
+                container(
+                    column![
+                        ghost_label("‹ Add", Message::AddMenuBack),
+                        self.cite_list(false),
+                    ]
+                    .spacing(4),
+                )
+                .padding(6)
+                .width(280)
+                .style(card_style)
+                .into()
+            } else {
+                self.add_menu()
+            }
+        });
         anchored(
             panel_icon(
-                mini_handle(Mini::Quote, self.is_dark()),
-                if self.chat_cite.is_some() {
-                    "A note is cited. Change it"
-                } else {
-                    "Cite a note"
-                },
-                Message::ToggleChatCite,
-                self.chat_cite.is_some(),
+                mini_handle(Mini::Plus, self.is_dark()),
+                "Add a file or cite a note",
+                Message::ToggleAddMenu,
+                self.add_menu_open,
             ),
-            self.cite_open.then(|| self.cite_menu(false)),
-            Message::ToggleChatCite,
+            card,
+            Message::ToggleAddMenu,
         )
+    }
+
+    fn add_menu(&self) -> Element<'_, Message> {
+        let dark = self.is_dark();
+        let item = |handle: iced_image::Handle, label: &'static str, message: Message| {
+            button(
+                row![
+                    iced_image::Image::new(handle).width(16).height(16),
+                    text(label).size(14).width(Fill),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center),
+            )
+            .width(Fill)
+            .padding([7, 10])
+            .on_press(message)
+            .style(list_row(false))
+        };
+        container(
+            column![
+                item(
+                    mini_handle(Mini::Plus, dark),
+                    "Add a file",
+                    Message::AddMenuFile
+                ),
+                item(
+                    mini_handle(Mini::Quote, dark),
+                    "Cite a note",
+                    Message::AddMenuCite
+                ),
+            ]
+            .spacing(2),
+        )
+        .padding(6)
+        .width(210)
+        .style(card_style)
+        .into()
     }
 
     fn tasks_pane(&self) -> Element<'_, Message> {
@@ -6844,27 +6915,27 @@ impl App {
             .padding(10)
             .on_action(Message::DraftEdited)
             .key_binding(composer_binding)
-            .style(field_editor_style);
-        // Icons, so the box has the width. The same line at every width.
-        let controls: Element<'_, Message> = row![
-            panel_icon(
-                mini_handle(Mini::Plus, self.is_dark()),
-                "Add a file",
-                Message::PickFile,
-                false,
-            ),
-            self.chat_cite_button(),
-            field,
-            panel_icon(
-                mini_handle(Mini::Send, self.is_dark()),
-                "Send",
-                Message::SendChat,
-                false,
-            ),
-        ]
-        .spacing(4)
-        .align_y(iced::Alignment::End)
+            .style(editor_style);
+        // One box: the add menu, the message, and send are all inside it, with no line between
+        // them. The same at every width.
+        let controls: Element<'_, Message> = container(
+            row![
+                self.add_button(),
+                field,
+                panel_icon(
+                    mini_handle(Mini::Send, self.is_dark()),
+                    "Send",
+                    Message::SendChat,
+                    false,
+                ),
+            ]
+            .spacing(2)
+            .align_y(iced::Alignment::End)
+            .width(Fill),
+        )
+        .padding(4)
         .width(Fill)
+        .style(composer_box)
         .into();
         let mut composer = column![].spacing(8).width(Fill);
         if !self.pending_files.is_empty() {
@@ -8561,10 +8632,20 @@ impl App {
         } else {
             self.chat_cite = Some(chosen);
             self.cite_open = false;
+            self.add_menu_open = false;
         }
     }
 
     fn cite_menu(&self, task: bool) -> Element<'_, Message> {
+        container(self.cite_list(task))
+            .padding(6)
+            .width(280)
+            .style(card_style)
+            .into()
+    }
+
+    /// The notes that can be cited, a row each, with nothing around them.
+    fn cite_list(&self, task: bool) -> Element<'_, Message> {
         let ink = self.ink();
         let mut notes: Vec<_> = self
             .catalog
@@ -8591,11 +8672,7 @@ impl App {
                     .style(list_row(false)),
             );
         }
-        container(list)
-            .padding(6)
-            .width(280)
-            .style(card_style)
-            .into()
+        list.into()
     }
 
     fn link_menu(&self, query: &str) -> Element<'_, Message> {
@@ -13290,21 +13367,6 @@ fn editor_style(theme: &Theme, _status: text_editor::Status) -> text_editor::Sty
     }
 }
 
-fn field_editor_style(theme: &Theme, _status: text_editor::Status) -> text_editor::Style {
-    let ink = ink_of(theme);
-    text_editor::Style {
-        background: iced::Background::Color(ink.field),
-        border: iced::Border {
-            radius: 8.0.into(),
-            width: 1.0,
-            color: ink.hairline,
-        },
-        placeholder: ink.muted,
-        value: ink.text,
-        selection: mix(ink.accent, ink.bg, 0.35),
-    }
-}
-
 fn surface_pane(theme: &Theme) -> container::Style {
     let ink = ink_of(theme);
     container::Style {
@@ -14493,6 +14555,21 @@ fn section_card(theme: &Theme) -> container::Style {
     let ink = ink_of(theme);
     container::Style {
         background: Some(iced::Background::Color(ink.surface)),
+        text_color: Some(ink.text),
+        border: iced::Border {
+            radius: 14.0.into(),
+            width: 1.0,
+            color: ink.hairline,
+        },
+        ..Default::default()
+    }
+}
+
+/// The one box that holds the message and the buttons beside it.
+fn composer_box(theme: &Theme) -> container::Style {
+    let ink = ink_of(theme);
+    container::Style {
+        background: Some(iced::Background::Color(ink.field)),
         text_color: Some(ink.text),
         border: iced::Border {
             radius: 14.0.into(),
@@ -18904,10 +18981,12 @@ mod app_tests {
                 let _ = app.update(Message::ToggleNoteSettings);
                 drop(app.view());
                 let _ = app.update(Message::ToggleTaskCite);
-                let _ = app.update(Message::ToggleChatCite);
+                let _ = app.update(Message::ToggleAddMenu);
+                drop(app.view());
+                let _ = app.update(Message::AddMenuCite);
                 drop(app.view());
                 let _ = app.update(Message::ToggleTaskCite);
-                let _ = app.update(Message::ToggleChatCite);
+                let _ = app.update(Message::ToggleAddMenu);
                 let _ = app.update(Message::ToggleGraph);
                 drop(app.view());
                 let _ = app.update(Message::ToggleGraph);
@@ -20339,6 +20418,43 @@ mod app_tests {
         drop(app.view());
         let _ = app.update(Message::ToggleSyncPop);
         app.show_list = false;
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_plus_in_the_message_box_is_a_menu_to_add_a_file_or_cite_a_note() {
+        let _turn = one_at_a_time();
+        let dir = folder("add-menu");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        app.catalog = vec![summary("a", &[]), summary("b", &[])];
+        let _ = app.update(Message::ShowChat);
+        drop(app.view());
+        assert!(!app.add_menu_open);
+        // The plus opens a menu with two things in it, and pressing it again closes it.
+        let _ = app.update(Message::ToggleAddMenu);
+        assert!(app.add_menu_open && !app.cite_open);
+        drop(app.view());
+        let _ = app.update(Message::ToggleAddMenu);
+        assert!(!app.add_menu_open);
+        // Cite a note shows the notes in the same menu, with a way back to the two things.
+        let _ = app.update(Message::ToggleAddMenu);
+        let _ = app.update(Message::AddMenuCite);
+        assert!(app.add_menu_open && app.cite_open);
+        drop(app.view());
+        let _ = app.update(Message::AddMenuBack);
+        assert!(app.add_menu_open && !app.cite_open);
+        let _ = app.update(Message::AddMenuCite);
+        // Picking a note cites it and closes the menu.
+        let _ = app.update(Message::PickChatCite("a".to_owned()));
+        assert!(!app.add_menu_open && !app.cite_open);
+        assert_eq!(app.chat_cite.as_ref().map(|(id, _)| id.as_str()), Some("a"));
+        drop(app.view());
+        // Add a file closes the menu and goes to the chooser.
+        let _ = app.update(Message::ToggleAddMenu);
+        let _ = app.update(Message::AddMenuFile);
+        assert!(!app.add_menu_open && !app.cite_open);
         drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
     }

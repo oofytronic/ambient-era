@@ -119,3 +119,7 @@ While Settings is open, the left panel is a list of its sections (`SETTINGS_SECT
 
 Settings, the light and dark switch, the saved mark, and the globe are in `status_row`, at the bottom of the left panel (the last thing in `sidebar`), in a wide window. With the left panel hidden they come back to the top bar (`status_cluster` in `toolbar`), so they are never out of reach. A narrow window keeps them in its bottom bar. While Settings is open none of the three tabs is shown as active, since the panel and the page both show Settings. The globe's card is an `anchored` popup, which goes above its button when there is no room below, as it does from the bottom of the panel.
 
+## The chat message box
+
+The message, the add button, and send are one box (`composer_box`), with a borderless editor inside it, so there is no line between the field and the buttons. The plus is a small menu (`add_button`, `add_menu`): Add a file, or Cite a note. Citing shows the notes in the same menu with a way back (`cite_list`, shared with the Tasks cite menu). There is no separate cite button. Picking a note, or pressing anywhere else, closes it. Messages: `ToggleAddMenu`, `AddMenuFile`, `AddMenuCite`, `AddMenuBack`.
+
