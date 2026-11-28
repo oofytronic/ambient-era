@@ -101,3 +101,13 @@ Settings > Writing sets the typeface (sans or serif), the text size, the line wi
 
 The window's size and corner are kept in a plain `window` file in the notebook folder, a moment after the window stops moving (`Wake::Window`), and read before the window opens. A size that makes no sense is ignored, and a corner far off any screen is dropped and the size kept. **A window system that does not tell a program where its window is, such as Wayland, gives no corner, and the system places it.** A maximized window is kept as the size it was, not as maximized.
 
+## Automatic backups
+
+`backups.rs` decides and `profile::backup_folder` copies. The plan (`backups::Plan`: automatic or by hand, off, daily, weekly or monthly, and how many copies to keep) is in the notebook's `profile` file beside `backup=` (where) and `backup_at=` (when). A new notebook is offered `Plan::RECOMMENDED` in a welcome step (automatic, weekly, the last five). A notebook that existed before has `Plan::BY_HAND` until the person chooses, so an upgrade never starts copying by itself. A minute-by-minute check (`Message::BackupCheck`, only while a schedule is on and nothing is wrong) asks `backups::due`: never done and something to keep, or the rhythm has gone by. It does not interrupt a note being typed.
+
+After a new copy is whole, `backups::prune` clears the oldest so that `keep` remain. **It only ever removes a real folder named like a backup, `aerodash-YYYY-MM-DD-HHMM` with an optional `-N`,** and never follows a link, and never counts `.partial`. A name it does not recognise is not its to touch.
+
+A failure of an automatic copy is kept in `backup_problem` (in the profile, so it survives a restart) and shown as a small box in the corner of the window, as the last layer of `view()` so nothing under it moves. It asks for one of three decisions: try again, choose another place (which tries at once), or do backups by hand. **No more automatic copies are tried until the person decides.** The window is otherwise usable. A failure of a copy the person pressed is a message, as before. The default place is `~/Aerodash backups`, not a path at the root of the disk, which an ordinary user cannot write.
+
+`backups::place_advice` says what is risky about a place: a folder that is copied to another company's computers, and a copy on the same disk as the notebook. The settings and the welcome show it beside whether the key file is locked. A guess from the folder's name is only a hint. `Host::choose_folder` opens the system's folder chooser (`zenity`, `kdialog`, or `yad` on Linux, `osascript` on a Mac).
+

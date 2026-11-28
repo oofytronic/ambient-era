@@ -75,6 +75,16 @@ pub trait Host: Send + Sync {
     /// exists.
     fn choose_file(&self) -> Result<PathBuf, String>;
 
+    /// Ask the person to choose a folder.
+    ///
+    /// # Errors
+    ///
+    /// Returns a short sentence a person can read when no folder was chosen, or no way to ask
+    /// exists. `No file chosen.` is the answer to a dialog that was closed.
+    fn choose_folder(&self) -> Result<PathBuf, String> {
+        Err("Choosing a folder is not available here. Type the place.".to_owned())
+    }
+
     /// A picture on the clipboard, as PNG bytes, such as a screenshot. `None` when there is none,
     /// or this host cannot read one. A host that cannot is not wrong: the caller says so.
     fn clipboard_image(&self) -> Option<Vec<u8>> {
@@ -300,6 +310,27 @@ impl Host for UnixHost {
         Err("No file chooser is installed. Drop the file onto the window.".to_owned())
     }
 
+    fn choose_folder(&self) -> Result<PathBuf, String> {
+        let attempts: &[(&str, &[&str])] = &[
+            (
+                "zenity",
+                &[
+                    "--file-selection",
+                    "--directory",
+                    "--title=Choose a folder for backups",
+                ],
+            ),
+            ("kdialog", &["--getexistingdirectory", "."]),
+            ("yad", &["--file", "--directory", "--title=Choose a folder"]),
+        ];
+        for (program, args) in attempts {
+            if let Some(path) = ask_for_path(program, args)? {
+                return Ok(path);
+            }
+        }
+        Err("No folder chooser is installed. Type the place.".to_owned())
+    }
+
     fn clipboard_image(&self) -> Option<Vec<u8>> {
         // Wayland first, then X. Neither is a program this one depends on.
         png_from("wl-paste", &["--no-newline", "--type", "image/png"]).or_else(|| {
@@ -377,6 +408,12 @@ impl Host for MacHost {
         ask_for_path("osascript", &["-e", script])?.ok_or_else(|| {
             "No file chooser is available. Drop the file onto the window.".to_owned()
         })
+    }
+
+    fn choose_folder(&self) -> Result<PathBuf, String> {
+        let script = r#"POSIX path of (choose folder with prompt "Choose a folder for backups")"#;
+        ask_for_path("osascript", &["-e", script])?
+            .ok_or_else(|| "No folder chooser is available. Type the place.".to_owned())
     }
 }
 

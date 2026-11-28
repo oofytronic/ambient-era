@@ -191,6 +191,11 @@ pub(super) struct Profile {
     pub home_zone: String,
     /// How the writing page looks.
     pub writing: Writing,
+    /// Whether, how often, and how many copies of the backup the program makes by itself.
+    pub backup_plan: crate::backups::Plan,
+    /// Why the last automatic backup could not be made, in a sentence. Empty when nothing is wrong.
+    /// It stays until the person decides what to do, and the program makes no more until then.
+    pub backup_problem: String,
 }
 
 impl Default for Profile {
@@ -207,6 +212,8 @@ impl Default for Profile {
             week_monday: false,
             home_zone: String::new(),
             writing: Writing::default(),
+            backup_plan: crate::backups::Plan::BY_HAND,
+            backup_problem: String::new(),
         }
     }
 }
@@ -221,7 +228,7 @@ pub(super) fn load_profile(dir: &Path) -> Profile {
 pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "could not write settings".to_owned())?;
     let text = format!(
-        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\n{}",
+        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_problem={}\n{}",
         one_line(&profile.device),
         one_line(&profile.name),
         one_line(&profile.line),
@@ -232,6 +239,14 @@ pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String>
         if profile.hour12 { "12" } else { "24" },
         if profile.week_monday { "mon" } else { "sun" },
         one_line(&profile.home_zone),
+        if profile.backup_plan.auto {
+            "yes"
+        } else {
+            "no"
+        },
+        profile.backup_plan.every.as_str(),
+        profile.backup_plan.keep,
+        one_line(&profile.backup_problem),
         profile.writing.store(),
     );
     fs::write(dir.join("profile"), text).map_err(|_| "could not write settings".to_owned())
@@ -707,6 +722,10 @@ pub(super) struct BackupReport {
     pub path: PathBuf,
     pub files: usize,
     pub bytes: u64,
+    /// How many older copies were cleared away to keep to the number asked for.
+    pub removed: usize,
+    /// Something went wrong clearing them. The copy itself was made.
+    pub clear_failed: Option<String>,
 }
 
 /// A place to put copies when none has been chosen: a folder named `Aerodash backups` in the home
@@ -809,6 +828,8 @@ pub(super) fn backup_folder(
         path: finished,
         files,
         bytes,
+        removed: 0,
+        clear_failed: None,
     })
 }
 
@@ -937,6 +958,15 @@ fn parse_profile(text: &str) -> Profile {
             profile.week_monday = value.trim() == "mon";
         } else if let Some(value) = line.strip_prefix("home_zone=") {
             value.trim().clone_into(&mut profile.home_zone);
+        } else if let Some(value) = line.strip_prefix("backup_auto=") {
+            profile.backup_plan.auto = value.trim() == "yes";
+        } else if let Some(value) = line.strip_prefix("backup_every=") {
+            profile.backup_plan.every = crate::backups::Every::parse(value.trim());
+        } else if let Some(value) = line.strip_prefix("backup_keep=") {
+            profile.backup_plan.keep =
+                crate::backups::clamp_keep(value.trim().parse().unwrap_or(5));
+        } else if let Some(value) = line.strip_prefix("backup_problem=") {
+            value.trim().clone_into(&mut profile.backup_problem);
         } else if let Some((key, value)) = line.split_once('=') {
             profile.writing.read(key.trim(), value.trim());
         }
@@ -1000,6 +1030,35 @@ fn file_name(title: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_backup_plan_and_a_problem_are_kept_and_an_old_profile_is_by_hand() {
+        use super::{Profile, load_profile, parse_profile, store_profile};
+        use crate::backups::{Every, Plan};
+        let chosen = Plan {
+            auto: true,
+            every: Every::Daily,
+            keep: 10,
+        };
+        let profile = Profile {
+            backup_plan: chosen,
+            backup_problem: "The drive is not there.".to_owned(),
+            ..Profile::default()
+        };
+        let dir = std::env::temp_dir().join(format!("ambient-plan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        store_profile(&dir, &profile).expect("stored");
+        let back = load_profile(&dir);
+        assert_eq!(back.backup_plan, chosen);
+        assert_eq!(back.backup_problem, "The drive is not there.");
+        let _ = std::fs::remove_dir_all(&dir);
+        // A profile from before has none of it, and it is by hand, as it was. A bad number is held.
+        assert_eq!(parse_profile("v1\nname=x\n").backup_plan, Plan::BY_HAND);
+        assert_eq!(parse_profile("backup_keep=0\n").backup_plan.keep, 1);
+        assert_eq!(parse_profile("backup_keep=500\n").backup_plan.keep, 99);
+        assert_eq!(parse_profile("backup_keep=many\n").backup_plan.keep, 5);
+        assert!(parse_profile("backup_problem=\n").backup_problem.is_empty());
+    }
+
     #[test]
     fn the_writing_settings_are_kept_and_what_is_not_understood_is_the_default() {
         use super::{Density, Profile, WriteFont, WriteSize, WriteWidth, Writing, parse_profile};

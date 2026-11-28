@@ -328,6 +328,28 @@ fn every_screen_lays_out_and_draws_at_every_width() {
             app.body.load(text);
             screen.draw(&app, size);
         }
+        // The backup choices in Settings, the notice at the corner, and the welcome step.
+        app.backup_plan = super::backups::Plan::RECOMMENDED;
+        app.backup_problem =
+            "The drive is not there, or it has no room. Plug it in, or choose another place."
+                .to_owned();
+        for show in [
+            Message::ShowNotes,
+            Message::ShowTasks,
+            Message::ShowChat,
+            Message::ShowSettings,
+        ] {
+            let _ = app.update(show);
+            screen.draw(&app, size);
+        }
+        app.keep_custom = true;
+        let _ = app.update(Message::ShowSettings);
+        screen.draw(&app, size);
+        app.keep_custom = false;
+        app.backup_problem.clear();
+        app.welcome = Some(super::WelcomeStep::Backup);
+        screen.draw(&app, size);
+        app.welcome = None;
         // The graph, with a group in view and zoomed in, and the panel with its list of facts.
         let _ = app.update(Message::ShowNotes);
         let _ = app.update(Message::ToggleGraph);

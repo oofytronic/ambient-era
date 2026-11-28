@@ -136,6 +136,16 @@ See [platforms.md](platforms.md).
 - **They are kept per notebook folder,** not for the person, so a second folder starts with the usual look.
 - **The extra serif fonts add about 450 KB** to the program.
 
+## Automatic backups
+
+- **They only run while the program is open.** There is no background service, so a notebook not opened for a month is not backed up in that month. The next check, a minute after it opens, makes up for it.
+- **The default place is `~/Aerodash backups`.** The plan said `/backups`, which an ordinary user cannot create at the root of the disk. Change it by typing a place or choosing a folder.
+- **Keeping the last N removes older copies the program made.** It only removes folders named like its own. A copy renamed by hand is no longer counted and is never removed.
+- **A copy on the same disk is only a start.** The advice says so. The program cannot tell whether a place is a separate disk, only a few names it knows, such as Dropbox, so it can miss a synced folder with another name.
+- **A backup holds the key file.** Unless the key file has a passphrase, whoever gets a copy can read the notes. The window says so, in Settings and in the welcome. It does not make a passphrase mandatory.
+- **The Mac folder chooser has not been run on a Mac.** `MacHost` is written from documentation.
+- **A failed automatic backup keeps no history.** Only the last reason is kept, until the person decides.
+
 ## Offered, not built
 
 Small things that would help daily use.

@@ -24,6 +24,7 @@ use iced::{Color, Element, Fill, Font, Size, Task, Theme};
 use image::ImageEncoder;
 use qrcode::QrCode;
 
+mod backups;
 mod clock;
 mod dates;
 mod due;
@@ -189,6 +190,15 @@ struct App {
     backup_at: u64,
     /// A copy is being made. It holds both locks, so a second one waits for this one.
     backup_busy: bool,
+    /// What the person asked for, and why the last automatic one could not be made. A problem
+    /// stays until they decide, and no more are made until then.
+    backup_plan: backups::Plan,
+    backup_problem: String,
+    /// The copy now being made is one the program started, not one the person pressed.
+    backup_auto_run: bool,
+    /// Whether "Custom" is the number of copies chosen, and what is typed in it.
+    keep_custom: bool,
+    keep_draft: String,
     syncing: bool,
     edited_at: Option<Instant>,
     /// Bumps when the pause wait starts over, so a late wake cannot save another note.
@@ -639,6 +649,22 @@ enum Message {
     BackUp,
     /// A copy finished, or failed.
     BackedUp(Result<profile::BackupReport, String>),
+    /// Whether the program makes the backups, how often, and how many it keeps.
+    PickBackupAuto(bool),
+    PickBackupEvery(backups::Every),
+    PickBackupKeep(u32),
+    BackupKeepCustom,
+    BackupKeepText(String),
+    ChooseBackupFolder,
+    BackupFolderChosen(Result<PathBuf, String>),
+    /// A minute has gone by: is a backup due?
+    BackupCheck,
+    BackupTryAgain,
+    BackupUseManual,
+    /// The backup step of the welcome is done.
+    WelcomeBackupDone,
+    /// In the welcome: the person would rather make the copies.
+    BackupUseManualWelcome,
     /// The Send button in the bar over a selection: send only those words, with where they are from.
     SendSelection,
     /// Fold or open a group in the list.
@@ -1174,6 +1200,8 @@ impl NoteHistory {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum WelcomeStep {
     Phrase,
+    /// How the notebook is backed up, asked once.
+    Backup,
     Guide,
 }
 
@@ -1255,6 +1283,11 @@ impl App {
             backup_to: String::new(),
             backup_at: 0,
             backup_busy: false,
+            backup_plan: backups::Plan::BY_HAND,
+            backup_problem: String::new(),
+            backup_auto_run: false,
+            keep_custom: false,
+            keep_draft: String::new(),
             syncing: false,
             edited_at: None,
             pause_token: 0,
@@ -1409,6 +1442,10 @@ impl App {
         app.device_draft.clone_from(&saved.device);
         app.backup_to.clone_from(&saved.backup_to);
         app.backup_at = saved.backup_at;
+        app.backup_plan = saved.backup_plan;
+        app.backup_problem = saved.backup_problem;
+        app.keep_custom = !matches!(saved.backup_plan.keep, 1 | 5 | 10);
+        app.keep_draft = saved.backup_plan.keep.to_string();
         app.hour12 = saved.hour12;
         clock::set_hour12(saved.hour12);
         app.week_monday = saved.week_monday;
@@ -1470,6 +1507,9 @@ impl App {
         }
         if app.overlay_open() {
             parts.push(iced::event::listen_with(overlay_key));
+        }
+        if app.backup_plan.scheduled() && app.backup_problem.is_empty() {
+            parts.push(iced::time::every(Duration::from_mins(1)).map(|_| Message::BackupCheck));
         }
         if app.win_armed {
             parts.push(iced::Subscription::run_with(
@@ -2391,7 +2431,93 @@ impl App {
                 self.backup_to = text;
                 Task::none()
             }
-            Message::BackUp => self.start_backup(),
+            Message::BackUp => self.begin_backup(false),
+            Message::PickBackupAuto(on) => {
+                self.backup_plan.auto = on;
+                self.persist_profile();
+                Task::none()
+            }
+            Message::PickBackupEvery(every) => {
+                self.backup_plan.every = every;
+                self.persist_profile();
+                Task::none()
+            }
+            Message::PickBackupKeep(keep) => {
+                self.backup_plan.keep = backups::clamp_keep(keep);
+                self.keep_custom = false;
+                self.keep_draft = self.backup_plan.keep.to_string();
+                self.persist_profile();
+                Task::none()
+            }
+            Message::BackupKeepCustom => {
+                self.keep_custom = true;
+                self.keep_draft = self.backup_plan.keep.to_string();
+                focus_named("keep-input")
+            }
+            Message::BackupKeepText(text) => {
+                // Digits only. What is typed is kept as typed, and a number is kept once it is one.
+                self.keep_draft = text.chars().filter(char::is_ascii_digit).take(2).collect();
+                if let Ok(keep) = self.keep_draft.parse::<u32>() {
+                    self.backup_plan.keep = backups::clamp_keep(keep);
+                    self.persist_profile();
+                }
+                Task::none()
+            }
+            Message::ChooseBackupFolder => Task::perform(
+                async {
+                    let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = sender.send(ambient_cli::host().choose_folder());
+                    });
+                    receiver
+                        .await
+                        .unwrap_or_else(|_| Err("No folder chosen.".to_owned()))
+                },
+                Message::BackupFolderChosen,
+            ),
+            Message::BackupFolderChosen(Ok(path)) => {
+                self.backup_to = path.display().to_string();
+                self.persist_profile();
+                if self.backup_problem.is_empty() {
+                    self.say("Backups will go there.");
+                    Task::none()
+                } else {
+                    // A problem was waiting on this choice, so the copy is tried again at once.
+                    self.backup_problem.clear();
+                    self.persist_profile();
+                    self.begin_backup(true)
+                }
+            }
+            Message::BackupFolderChosen(Err(err)) => {
+                if err != "No file chosen." {
+                    self.say(&err);
+                }
+                Task::none()
+            }
+            Message::BackupCheck => self.backup_check(),
+            Message::BackupTryAgain => {
+                self.backup_problem.clear();
+                self.persist_profile();
+                self.begin_backup(true)
+            }
+            Message::BackupUseManual => {
+                self.backup_plan.auto = false;
+                self.backup_problem.clear();
+                self.persist_profile();
+                self.say("Backups are by hand now. Settings has Back up now.");
+                Task::none()
+            }
+            Message::BackupUseManualWelcome => {
+                self.backup_plan.auto = false;
+                self.persist_profile();
+                self.welcome = Some(WelcomeStep::Guide);
+                Task::none()
+            }
+            Message::WelcomeBackupDone => {
+                self.persist_profile();
+                self.welcome = Some(WelcomeStep::Guide);
+                Task::none()
+            }
             Message::BackedUp(result) => {
                 self.finish_backup(result);
                 Task::none()
@@ -3025,7 +3151,11 @@ impl App {
             Message::ToggleChatSearch => self.toggle_chat_search(),
             Message::WelcomeStored => {
                 if !self.recovery_phrase.is_empty() {
-                    self.welcome = Some(WelcomeStep::Guide);
+                    // A new notebook is offered backups that are made for it. It can say no.
+                    self.backup_plan = backups::Plan::RECOMMENDED;
+                    self.keep_custom = false;
+                    self.keep_draft = self.backup_plan.keep.to_string();
+                    self.welcome = Some(WelcomeStep::Backup);
                 }
                 Task::none()
             }
@@ -3057,6 +3187,18 @@ impl App {
                 iced::alignment::Horizontal::Center,
                 16.0,
             ));
+        }
+        if let Some(notice) = self.backup_notice() {
+            // The last layer, so it does not move anything under it in the tree, and it only
+            // takes the presses that are on it. The rest of the window works as it did.
+            layers = layers.push(
+                container(notice)
+                    .width(Fill)
+                    .height(Fill)
+                    .align_x(iced::alignment::Horizontal::Right)
+                    .align_y(iced::alignment::Vertical::Bottom)
+                    .padding(16),
+            );
         }
         Wheel {
             child: layers.into(),
@@ -10218,15 +10360,45 @@ impl App {
     /// A note that was typed in the last moment is saved first, so it is in the copy. The copy
     /// runs on its own thread and holds the notes lock and the chat lock, so no save or sync lands
     /// in the middle of it.
-    fn start_backup(&mut self) -> Task<Message> {
+    /// Whether a backup is due, and the program is free to make it: nothing to say, nothing in
+    /// the way. A note being typed is saved first, and the check comes round again in a minute.
+    fn backup_check(&mut self) -> Task<Message> {
+        let ready = self.notebook.is_some()
+            && self.welcome.is_none()
+            && !self.breeze_on()
+            && self.backup_problem.is_empty()
+            && !self.backup_busy
+            && !self.saving
+            && !self.editor_dirty();
+        if ready
+            && backups::due(
+                self.backup_plan,
+                self.backup_at,
+                clock::now_ms(),
+                !self.catalog.is_empty(),
+            )
+        {
+            return self.begin_backup(true);
+        }
+        Task::none()
+    }
+
+    /// Make a copy. `automatic` is a copy the program decided on: it does not interrupt, and
+    /// when it fails the problem is kept for the person to decide about.
+    fn begin_backup(&mut self, automatic: bool) -> Task<Message> {
         if self.backup_busy {
             return Task::none();
         }
         if self.notebook.is_none() {
-            self.say("Folder is not open.");
+            if !automatic {
+                self.say("Folder is not open.");
+            }
             return Task::none();
         }
         if self.saving || self.editor_dirty() {
+            if automatic {
+                return Task::none();
+            }
             self.say("Saving your note first. Press Back up again in a moment.");
             return self.start_save(true);
         }
@@ -10238,7 +10410,11 @@ impl App {
         };
         self.backup_to = dest.display().to_string();
         self.backup_busy = true;
-        self.say("Backing up.");
+        self.backup_auto_run = automatic;
+        if !automatic {
+            self.say("Backing up.");
+        }
+        let keep = self.backup_plan.keep;
         let dir = self.dir.clone();
         let name = format!(
             "aerodash-{}",
@@ -10248,12 +10424,7 @@ impl App {
             async move {
                 let (sender, receiver) = iced::futures::channel::oneshot::channel();
                 std::thread::spawn(move || {
-                    let result = {
-                        let _notes = notes_lock();
-                        let _chat = chat_lock();
-                        profile::backup_folder(&dir, &dest, &name)
-                    };
-                    let _ = sender.send(result);
+                    let _ = sender.send(make_backup(&dir, &dest, &name, keep));
                 });
                 receiver
                     .await
@@ -10264,17 +10435,46 @@ impl App {
     }
 
     fn finish_backup(&mut self, result: Result<profile::BackupReport, String>) {
+        use std::fmt::Write as _;
         self.backup_busy = false;
+        let automatic = std::mem::take(&mut self.backup_auto_run);
         match result {
             Ok(report) => {
                 self.backup_at = clock::now_ms();
+                // A copy that worked ends any problem that was waiting.
+                self.backup_problem.clear();
                 self.persist_profile();
-                self.say(&format!(
+                let mut said = format!(
                     "Backed up {} files, {}, to {}.",
                     report.files,
                     size_label(report.bytes),
                     report.path.display()
-                ));
+                );
+                if report.removed > 0 {
+                    let _ = write!(
+                        said,
+                        " Cleared {} older {} to keep the last {}.",
+                        report.removed,
+                        if report.removed == 1 {
+                            "copy"
+                        } else {
+                            "copies"
+                        },
+                        self.backup_plan.keep
+                    );
+                }
+                if let Some(why) = report.clear_failed {
+                    let _ = write!(
+                        said,
+                        " The copy was made, but old copies were not cleared: {why}"
+                    );
+                }
+                self.say(&said);
+            }
+            Err(err) if automatic => {
+                // Not a message that goes by. It stays, in words, until the person decides.
+                self.backup_problem = err;
+                self.persist_profile();
             }
             Err(err) => self.message = err,
         }
@@ -11462,6 +11662,8 @@ impl App {
             seen: self.seen,
             backup_to: self.backup_to.clone(),
             backup_at: self.backup_at,
+            backup_plan: self.backup_plan,
+            backup_problem: self.backup_problem.clone(),
             hour12: self.hour12,
             week_monday: self.week_monday,
             home_zone: self.home_zone.clone(),
@@ -11687,6 +11889,8 @@ impl App {
         self.folded.clear();
         self.pinned.clear();
         self.hidden_props.clear();
+        self.backup_plan = backups::Plan::BY_HAND;
+        self.backup_problem.clear();
         self.habit_log.clear();
         self.habits.clear();
         self.habit_open = None;
@@ -11854,6 +12058,7 @@ impl App {
     fn welcome_screen(&self) -> Element<'_, Message> {
         let page = match self.welcome {
             Some(WelcomeStep::Guide) => self.guide_screen(),
+            Some(WelcomeStep::Backup) => self.backup_screen(),
             _ => self.phrase_screen(),
         };
         container(vscroll(page).width(Fill).height(Fill))
@@ -12360,10 +12565,134 @@ impl App {
     }
 
     /// Where the notes go if this computer's disk does not survive.
+    /// The choices about backups, the same in Settings and in the welcome: by whom, how often,
+    /// where, and how many to keep.
+    fn backup_controls(&self) -> iced::widget::Column<'_, Message> {
+        use backups::Every;
+        let ink = self.ink();
+        let plan = self.backup_plan;
+        let label = |words: &'static str| text(words).size(13).color(ink.muted);
+        let mut controls = column![
+            label("Who makes them"),
+            row![
+                choice_button("Automatic", plan.auto, Message::PickBackupAuto(true)),
+                choice_button("Manual", !plan.auto, Message::PickBackupAuto(false)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(10);
+        if plan.auto {
+            controls = controls
+                .push(label("How often, while this program is open"))
+                .push(
+                    row![
+                        choice_button(
+                            "Off",
+                            plan.every == Every::Off,
+                            Message::PickBackupEvery(Every::Off)
+                        ),
+                        choice_button(
+                            "Daily",
+                            plan.every == Every::Daily,
+                            Message::PickBackupEvery(Every::Daily)
+                        ),
+                        choice_button(
+                            "Weekly",
+                            plan.every == Every::Weekly,
+                            Message::PickBackupEvery(Every::Weekly)
+                        ),
+                        choice_button(
+                            "Monthly",
+                            plan.every == Every::Monthly,
+                            Message::PickBackupEvery(Every::Monthly)
+                        ),
+                    ]
+                    .spacing(8),
+                );
+        }
+        let default = profile::default_backup_dir().display().to_string();
+        controls = controls
+            .push(label("Where the copies go"))
+            .push(
+                row![
+                    text_input(&default, &self.backup_to)
+                        .on_input(Message::BackupTo)
+                        .padding(12)
+                        .width(Fill)
+                        .style(field_style),
+                    ghost_label("Choose a folder", Message::ChooseBackupFolder),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+            )
+            .push(label("How many copies to keep, the newest"));
+        let mut keeps = row![
+            choice_button(
+                "Last 1",
+                !self.keep_custom && plan.keep == 1,
+                Message::PickBackupKeep(1)
+            ),
+            choice_button(
+                "Last 5",
+                !self.keep_custom && plan.keep == 5,
+                Message::PickBackupKeep(5)
+            ),
+            choice_button(
+                "Last 10",
+                !self.keep_custom && plan.keep == 10,
+                Message::PickBackupKeep(10)
+            ),
+            choice_button("Custom", self.keep_custom, Message::BackupKeepCustom),
+        ]
+        .spacing(8);
+        if self.keep_custom {
+            keeps = keeps.push(
+                text_input("1 to 99", &self.keep_draft)
+                    .id(iced::widget::Id::new("keep-input"))
+                    .on_input(Message::BackupKeepText)
+                    .padding(12)
+                    .width(110)
+                    .style(field_style),
+            );
+        }
+        controls.push(keeps)
+    }
+
+    /// What to know before copies are made: whether the key file is locked, and anything risky
+    /// about the place. In words, and in the color for care when it matters.
+    fn backup_advice(&self) -> iced::widget::Column<'_, Message> {
+        let ink = self.ink();
+        let warn = Color::from_rgb8(184, 78, 62);
+        let mut advice = column![].spacing(6);
+        advice = advice.push(if ambient_cli::folder_key_is_wrapped(&self.dir) {
+            text("The key file is locked with your passphrase, so the copies are locked too.")
+                .size(13)
+                .color(ink.muted)
+        } else {
+            text("A copy holds the key file, and the key file is not locked with a passphrase. Anyone who gets a copy can read your notes. Lock the key file in Settings, under Devices, first.")
+                .size(13)
+                .color(warn)
+        });
+        let place = if self.backup_to.trim().is_empty() {
+            profile::default_backup_dir().display().to_string()
+        } else {
+            profile::expand_home(self.backup_to.trim())
+                .display()
+                .to_string()
+        };
+        for line in backups::place_advice(&place) {
+            advice = advice.push(text(line).size(13).color(ink.muted));
+        }
+        advice.push(
+            text("Keep your recovery phrase somewhere that is not with the copies.")
+                .size(13)
+                .color(ink.muted),
+        )
+    }
+
     fn backup_section(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let warn = Color::from_rgb8(184, 78, 62);
-        let wrapped = ambient_cli::folder_key_is_wrapped(&self.dir);
         let last = if self.backup_at == 0 {
             text("No backup yet.").size(14).color(warn)
         } else {
@@ -12372,38 +12701,92 @@ impl App {
                 .size(14)
                 .color(ink.muted)
         };
-        let key = if wrapped {
-            text("The key file is locked with your passphrase, so the copy is locked too.")
+        let mut body = column![
+            text("Your notes are only on this computer until you copy them somewhere else. A copy has everything: the sealed notes, your chats, and the key file. It leaves out the readable Markdown in the export folder, which has no lock.")
                 .size(14)
-                .color(ink.muted)
-        } else {
-            text("The key file is not locked with a passphrase. Anyone who gets the copy can read your notes. Lock the key file, above, first.")
-                .size(14)
-                .color(warn)
-        };
-        let default = profile::default_backup_dir().display().to_string();
-        settings_card(
-            "Back up",
-            column![
-                text("Your notes are only on this computer until you copy them somewhere else, such as a USB drive or a folder that syncs. The copy has everything: the sealed notes, your chats, and the key file. It leaves out the readable Markdown in the export folder, which has no lock.")
-                    .size(14)
-                    .color(ink.muted),
-                key,
-                text_input(&default, &self.backup_to)
-                    .on_input(Message::BackupTo)
-                    .on_submit(Message::BackUp)
-                    .padding(12)
-                    .style(field_style),
-                action_label(
-                    if self.backup_busy { "Backing up" } else { "Back up now" },
-                    Message::BackUp,
-                ),
-                last,
-                text(format!("To restore, close the app, put the copy where this notebook is, {}, and open it again.", self.dir.display()))
+                .color(ink.muted),
+            self.backup_controls(),
+            self.backup_advice(),
+            action_label(
+                if self.backup_busy { "Backing up" } else { "Back up now" },
+                Message::BackUp,
+            ),
+            last,
+        ]
+        .spacing(12);
+        if !self.backup_problem.is_empty() {
+            body = body.push(
+                text("An automatic backup could not be made. Choose what to do in the box at the corner of the window.")
                     .size(13)
+                    .color(warn),
+            );
+        }
+        body = body.push(
+            text(format!("To restore, close the app, put a copy where this notebook is, {}, and open it again.", self.dir.display()))
+                .size(13)
+                .color(ink.muted),
+        );
+        settings_card("Back up", body.into())
+    }
+
+    /// The welcome step that asks how the notebook should be backed up, with the choices already
+    /// at what is recommended.
+    fn backup_screen(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let width = (self.size.width - 64.0).clamp(280.0, 560.0);
+        container(
+            column![
+                text("Back up your notes").font(serif()).size(40),
+                text("This notebook is on this computer only. A copy somewhere else is what saves it if this computer is lost. The program can make the copies for you while it is open. You can change any of this later, in Settings.")
+                    .size(16)
                     .color(ink.muted),
+                self.backup_controls(),
+                self.backup_advice(),
+                row![
+                    action_label("Continue", Message::WelcomeBackupDone),
+                    ghost_label("Do it by hand instead", Message::BackupUseManualWelcome),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
             ]
-            .spacing(12)
+            .spacing(16)
+            .width(width),
+        )
+        .width(Fill)
+        .align_x(iced::alignment::Horizontal::Center)
+        .into()
+    }
+
+    /// The box at the corner of the window when an automatic backup could not be made. It stays,
+    /// and it asks for a decision, but it is small and the window works around it.
+    fn backup_notice(&self) -> Option<Element<'_, Message>> {
+        if self.backup_problem.is_empty() || !self.has_screen() {
+            return None;
+        }
+        let ink = self.ink();
+        let warn = Color::from_rgb8(184, 78, 62);
+        Some(
+            container(
+                column![
+                    text("A backup could not be made").size(14).color(warn),
+                    text(self.backup_problem.clone()).size(13).color(ink.text),
+                    text("No more are tried until you choose.")
+                        .size(12)
+                        .color(ink.muted),
+                    row![
+                        action_label("Try again", Message::BackupTryAgain),
+                        ghost_label("Choose another place", Message::ChooseBackupFolder),
+                    ]
+                    .spacing(6)
+                    .wrap()
+                    .vertical_spacing(4),
+                    ghost_label("Do backups by hand", Message::BackupUseManual),
+                ]
+                .spacing(8),
+            )
+            .max_width(340)
+            .padding(14)
+            .style(card_style)
             .into(),
         )
     }
@@ -15944,6 +16327,30 @@ fn save_task(
     )
 }
 
+/// Make one backup and then let go of the oldest, so that `keep` remain. The folder is not
+/// touched while a note or a chat is being written. Old copies go only after a new one is whole.
+fn make_backup(
+    dir: &Path,
+    dest: &Path,
+    name: &str,
+    keep: u32,
+) -> Result<profile::BackupReport, String> {
+    let made = {
+        let _notes = notes_lock();
+        let _chat = chat_lock();
+        profile::backup_folder(dir, dest, name)
+    };
+    made.map(|mut report| {
+        if let Some(root) = report.path.parent() {
+            match backups::prune(root, keep) {
+                Ok(removed) => report.removed = removed,
+                Err(err) => report.clear_failed = Some(err),
+            }
+        }
+        report
+    })
+}
+
 fn write_snapshot(
     dir: &Path,
     id: Option<&str>,
@@ -19470,6 +19877,244 @@ mod app_tests {
         let _ = app.update(Message::Resized(iced::Size::new(0.0, 0.0)));
         let _ = app.update(Message::Woke(Wake::Window(app.win_token)));
         assert_eq!(profile::load_window(&dir).map(|p| p.width), Some(1010.0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_backup_plan_is_chosen_kept_and_the_custom_number_is_held_to_what_makes_sense() {
+        use super::backups::{Every, Plan};
+        let _turn = one_at_a_time();
+        let dir = folder("backup-plan");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        assert_eq!(
+            app.backup_plan,
+            Plan::BY_HAND,
+            "an old notebook has not chosen"
+        );
+        let _ = app.update(Message::ShowSettings);
+        drop(app.view());
+        let _ = app.update(Message::PickBackupAuto(true));
+        let _ = app.update(Message::PickBackupEvery(Every::Monthly));
+        let _ = app.update(Message::PickBackupKeep(10));
+        drop(app.view());
+        assert_eq!(
+            super::profile::load_profile(&dir).backup_plan,
+            Plan {
+                auto: true,
+                every: Every::Monthly,
+                keep: 10
+            }
+        );
+        // Custom takes digits only, and a number is held between one and ninety-nine.
+        let _ = app.update(Message::BackupKeepCustom);
+        assert!(app.keep_custom);
+        drop(app.view());
+        let _ = app.update(Message::BackupKeepText("7x".to_owned()));
+        assert_eq!((app.keep_draft.as_str(), app.backup_plan.keep), ("7", 7));
+        let _ = app.update(Message::BackupKeepText("0".to_owned()));
+        assert_eq!(app.backup_plan.keep, 1);
+        let _ = app.update(Message::BackupKeepText(String::new()));
+        assert_eq!(app.backup_plan.keep, 1, "an empty field changes nothing");
+        let _ = app.update(Message::BackupKeepText("987".to_owned()));
+        assert_eq!((app.keep_draft.as_str(), app.backup_plan.keep), ("98", 98));
+        // A preset puts the custom field away.
+        let _ = app.update(Message::PickBackupKeep(5));
+        assert!(!app.keep_custom && app.backup_plan.keep == 5);
+        // A new window on the folder has the same plan, and a custom number is shown as custom.
+        let _ = app.update(Message::BackupKeepText("3".to_owned()));
+        let (again, _) = App::at(dir.clone());
+        assert_eq!(again.backup_plan.keep, 3);
+        assert!(again.keep_custom);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_automatic_backup_starts_only_when_due_and_free_and_a_failure_waits_for_a_decision() {
+        use super::backups::{Every, Plan};
+        let _turn = one_at_a_time();
+        let dir = folder("backup-auto");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let place = dir.with_file_name(format!(
+            "{}-copies",
+            dir.file_name().and_then(|n| n.to_str()).unwrap_or("x")
+        ));
+        let _ = std::fs::remove_dir_all(&place);
+        let _ = app.update(Message::BackupTo(place.display().to_string()));
+        app.catalog = vec![summary("a", &[])];
+        // By hand, nothing is due. Automatic and weekly, with something to keep and never done, it is.
+        let _ = app.update(Message::BackupCheck);
+        assert!(!app.backup_busy, "by hand");
+        let _ = app.update(Message::PickBackupAuto(true));
+        let _ = app.update(Message::PickBackupEvery(Every::Weekly));
+        app.catalog.clear();
+        let _ = app.update(Message::BackupCheck);
+        assert!(!app.backup_busy, "an empty notebook has nothing to keep");
+        app.catalog = vec![summary("a", &[])];
+        app.title_text = "unsaved".to_owned();
+        let _ = app.update(Message::BackupCheck);
+        assert!(!app.backup_busy, "a note being typed is not interrupted");
+        app.title_text.clear();
+        let _ = app.update(Message::BackupCheck);
+        assert!(app.backup_busy && app.backup_auto_run, "due, and free");
+        assert!(app.message.is_empty(), "it makes no noise: {}", app.message);
+        // It works: the time is kept, and the program asks for no more until a week has gone by.
+        let report = super::make_backup(&app.dir, &place, "aerodash-2026-11-01-0900", 5);
+        let _ = app.update(Message::BackedUp(report));
+        assert!(!app.backup_busy && app.backup_at > 0 && app.backup_problem.is_empty());
+        let _ = app.update(Message::BackupCheck);
+        assert!(!app.backup_busy, "not due again");
+        // A failure of the automatic kind is kept, in words, and nothing more is tried.
+        app.backup_at = 0;
+        let _ = app.update(Message::BackupCheck);
+        assert!(app.backup_busy);
+        let _ = app.update(Message::BackedUp(Err("The drive is not there.".to_owned())));
+        assert_eq!(app.backup_problem, "The drive is not there.");
+        assert!(!app.backup_busy && app.backup_at == 0);
+        assert_eq!(
+            super::profile::load_profile(&dir).backup_problem,
+            "The drive is not there.",
+            "it survives a restart"
+        );
+        let (again, _) = App::at(dir.clone());
+        assert_eq!(again.backup_problem, "The drive is not there.");
+        let _ = app.update(Message::BackupCheck);
+        assert!(!app.backup_busy, "paused until the person decides");
+        // The window still works, with the notice over a corner of it.
+        for show in [
+            Message::ShowNotes,
+            Message::ShowTasks,
+            Message::ShowChat,
+            Message::ShowSettings,
+        ] {
+            let _ = app.update(show);
+            drop(app.view());
+        }
+        assert!(app.backup_notice().is_some());
+        // Three ways out. Try again starts one, and a success ends the problem.
+        let _ = app.update(Message::BackupTryAgain);
+        assert!(app.backup_problem.is_empty() && app.backup_busy && app.backup_auto_run);
+        let _ = app.update(Message::BackedUp(Err("Still not there.".to_owned())));
+        assert_eq!(app.backup_problem, "Still not there.");
+        let _ = app.update(Message::BackupFolderChosen(Err(
+            "No file chosen.".to_owned()
+        )));
+        assert_eq!(
+            app.backup_problem, "Still not there.",
+            "a closed dialog decides nothing"
+        );
+        let _ = app.update(Message::BackupFolderChosen(Ok(place.join("elsewhere"))));
+        assert!(
+            app.backup_problem.is_empty() && app.backup_busy,
+            "a new place is tried at once"
+        );
+        assert_eq!(app.backup_to, place.join("elsewhere").display().to_string());
+        let _ = app.update(Message::BackedUp(Err("No room.".to_owned())));
+        let _ = app.update(Message::BackupUseManual);
+        assert!(app.backup_problem.is_empty() && !app.backup_plan.auto);
+        assert!(!super::profile::load_profile(&dir).backup_plan.auto);
+        let _ = app.update(Message::BackupCheck);
+        assert!(!app.backup_busy);
+        assert!(app.backup_notice().is_none());
+        // A copy the person made by hand also ends a problem that was waiting.
+        app.backup_problem = "Old trouble.".to_owned();
+        let report = super::make_backup(&app.dir, &place, "aerodash-2026-11-02-0900", 5);
+        let _ = app.update(Message::BackedUp(report));
+        assert!(app.backup_problem.is_empty());
+        let _ = (Plan::BY_HAND, std::fs::remove_dir_all(&place));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_backup_clears_the_oldest_copies_to_keep_the_last_few_and_only_its_own() {
+        let _turn = one_at_a_time();
+        let dir = folder("backup-keep");
+        let _app = open_app(&dir);
+        let place = dir.with_file_name(format!(
+            "{}-keep",
+            dir.file_name().and_then(|n| n.to_str()).unwrap_or("x")
+        ));
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(place.join("my photos")).expect("dir");
+        let mut last = None;
+        for (at, stamp) in [
+            "2026-11-01-0900",
+            "2026-11-08-0900",
+            "2026-11-15-0900",
+            "2026-11-22-0900",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let report =
+                super::make_backup(&dir, &place, &format!("aerodash-{stamp}"), 2).expect("made");
+            assert_eq!(report.removed, usize::from(at >= 2), "{at}");
+            assert!(report.clear_failed.is_none());
+            last = Some(report);
+        }
+        let mut left: Vec<String> = std::fs::read_dir(&place)
+            .expect("dir")
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "aerodash-2026-11-15-0900",
+                "aerodash-2026-11-22-0900",
+                "my photos"
+            ]
+        );
+        // The message says what was cleared.
+        let mut app = open_app(&folder("backup-keep-msg"));
+        app.backup_plan.keep = 2;
+        let _ = app.update(Message::BackedUp(last.ok_or_else(|| "none".to_owned())));
+        assert!(
+            app.message
+                .contains("Cleared 1 older copy to keep the last 2"),
+            "{}",
+            app.message
+        );
+        let _ = std::fs::remove_dir_all(&place);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_welcome_asks_how_to_back_up_with_the_recommended_choices_and_can_be_declined() {
+        use super::backups::{Every, Plan};
+        let _turn = one_at_a_time();
+        let dir = folder("backup-welcome");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        app.welcome = Some(super::WelcomeStep::Phrase);
+        app.recovery_phrase = "one two three".to_owned();
+        let _ = app.update(Message::WelcomeStored);
+        assert_eq!(app.welcome, Some(super::WelcomeStep::Backup));
+        assert_eq!(
+            app.backup_plan,
+            Plan {
+                auto: true,
+                every: Every::Weekly,
+                keep: 5
+            }
+        );
+        drop(app.view());
+        let _ = app.update(Message::PickBackupEvery(Every::Daily));
+        let _ = app.update(Message::WelcomeBackupDone);
+        assert_eq!(app.welcome, Some(super::WelcomeStep::Guide));
+        assert_eq!(
+            super::profile::load_profile(&dir).backup_plan.every,
+            Every::Daily
+        );
+        drop(app.view());
+        // Or by hand instead.
+        app.welcome = Some(super::WelcomeStep::Phrase);
+        let _ = app.update(Message::WelcomeStored);
+        let _ = app.update(Message::BackupUseManualWelcome);
+        assert!(!app.backup_plan.auto);
+        assert_eq!(app.welcome, Some(super::WelcomeStep::Guide));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
