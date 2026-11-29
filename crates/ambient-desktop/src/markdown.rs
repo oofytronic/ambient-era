@@ -6743,6 +6743,11 @@ mod memo {
     }
 }
 
+/// How wide `sample` is in `font` at `size`, on one line.
+pub(super) fn measured(sample: &str, font: Font, size: f32) -> f32 {
+    text_width(sample, font, size)
+}
+
 fn text_width(sample: &str, font: Font, size: f32) -> f32 {
     if sample.is_empty() {
         return 0.0;

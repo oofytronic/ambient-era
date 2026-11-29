@@ -36,6 +36,7 @@ mod lane;
 mod markdown;
 mod panels;
 mod profile;
+mod slots;
 mod table;
 mod taskmeta;
 mod zone;
@@ -4176,21 +4177,24 @@ impl App {
             .padding([4.0, 8.0])
             .on_press(Message::PickTag(Some(tag.to_owned())))
             .style(list_row(true)),
-            ghost_label(
-                "Read this group, one note after another",
-                Message::ToggleRead,
-            ),
             row![
-                ghost_label(
-                    "Export as Markdown",
-                    Message::ExportGroup(export::Kind::Markdown)
+                mini_button(
+                    mini_handle(Mini::Book, self.is_dark()),
+                    "Read this group, one note after another",
+                    Message::ToggleRead,
                 ),
-                ghost_label(
-                    "Print or save as PDF",
-                    Message::ExportGroup(export::Kind::Page)
+                mini_button(
+                    mini_handle(Mini::Download, self.is_dark()),
+                    "Export this group as Markdown",
+                    Message::ExportGroup(export::Kind::Markdown),
+                ),
+                mini_button(
+                    mini_handle(Mini::Printer, self.is_dark()),
+                    "Print this group or save it as PDF",
+                    Message::ExportGroup(export::Kind::Page),
                 ),
             ]
-            .spacing(4),
+            .spacing(2),
         ]
         .spacing(2)
         .into()
@@ -7231,16 +7235,24 @@ impl App {
         }
         // Several tags need room of their own, so they have the line under the title.
         if self.pane_inner() >= BAR_ONE_ROW && self.tags.len() <= 3 {
-            // Room for all of it on one line: the title, the tags beside it, and the end.
-            return row![
-                container(title).width(iced::Length::FillPortion(3)),
-                container(self.tag_chips()).width(iced::Length::FillPortion(4)),
-                tail,
-            ]
-            .spacing(16)
-            .align_y(iced::Alignment::Center)
-            .width(Fill)
-            .into();
+            // Room for all of it on one line: the title, the tags in the middle of the bar, and
+            // the end. The tags stay in the middle however long the title is.
+            let wide = markdown::measured(&self.title_text, serif(), 26.0);
+            let dark = self.is_dark();
+            let mark = container(text("…").font(serif()).size(26))
+                .width(slots::MARK)
+                .align_x(iced::alignment::Horizontal::Right)
+                .style(move |_theme: &Theme| container::Style {
+                    background: Some(iced::Background::Color(Ink::from_dark(dark).bg)),
+                    ..Default::default()
+                });
+            return slots::slots(
+                container(title).width(Fill).into(),
+                self.tag_chips(),
+                tail.into(),
+                wide,
+                mark.into(),
+            );
         }
         // Not enough room: the title has the line with the end, and the tags have the one under.
         column![
@@ -7269,9 +7281,15 @@ impl App {
             let open = self.open_tasks().len();
             format!("{open} {}", if open == 1 { "task" } else { "tasks" })
         };
+        // The count sits on the title's baseline. A small sans line centered beside a larger
+        // serif one rides high, because the two fonts keep their letters at different heights
+        // in their lines, so it is moved down by the difference.
         let name = row![
             text(self.task_view_name()).font(serif()).size(24),
-            text(said).size(13).color(ink.muted),
+            container(text(said).size(13).color(ink.muted)).padding(iced::Padding {
+                top: 7.0,
+                ..iced::Padding::ZERO
+            }),
         ]
         .spacing(12)
         .align_y(iced::Alignment::Center);
@@ -7631,40 +7649,46 @@ impl App {
         let name = open
             .as_ref()
             .map_or_else(|| "Conversation".to_owned(), |chat| self.chat_name(chat));
-        let mut head = column![
-            row![
-                text(name).font(serif()).size(22).width(Fill),
-                mini_button(
-                    mini_handle(Mini::Pencil, self.is_dark()),
-                    if open.as_ref().is_some_and(|chat| chat.members > 2) {
-                        "Names and people"
-                    } else {
-                        "Rename"
-                    },
-                    Message::EditAlias,
-                ),
-                search,
-            ]
-            .spacing(8)
+        // The people, when there are more than two, follow the name on the same line, and give
+        // way to the buttons when the line is short.
+        let who = open
+            .as_ref()
+            .filter(|chat| chat.members > 2)
+            .map(|chat| self.who_line(chat))
+            .filter(|who| !who.is_empty());
+        let mut head = row![text(name).font(serif()).size(22)]
+            .spacing(10)
             .align_y(iced::Alignment::Center)
-            .width(Fill),
-        ]
-        .spacing(4)
-        .width(Fill);
-        if let Some(chat) = open
-            && chat.members > 2
-        {
-            let who = self.who_line(&chat);
-            if !who.is_empty() {
-                head = head.push(
-                    button(text(who).size(12).style(muted_style))
-                        .padding(0)
-                        .on_press(Message::EditAlias)
-                        .style(quiet_style),
-                );
-            }
-        }
-        head.into()
+            .width(Fill);
+        head = match who {
+            Some(who) => head.push(
+                container(
+                    button(
+                        text(who)
+                            .size(12)
+                            .style(muted_style)
+                            .wrapping(iced::advanced::text::Wrapping::None),
+                    )
+                    .padding(0)
+                    .on_press(Message::EditAlias)
+                    .style(quiet_style),
+                )
+                .width(Fill)
+                .clip(true),
+            ),
+            None => head.push(space().width(Fill)),
+        };
+        head.push(mini_button(
+            mini_handle(Mini::Pencil, self.is_dark()),
+            if open.as_ref().is_some_and(|chat| chat.members > 2) {
+                "Names and people"
+            } else {
+                "Rename"
+            },
+            Message::EditAlias,
+        ))
+        .push(search)
+        .into()
     }
 
     /// What is at the top of the conversation's page: on a narrow window its name and buttons,
@@ -16496,7 +16520,6 @@ fn wallet_pass(name: &str, line: &str, key: &str) -> Element<'static, Message> {
         "Your name".to_owned()
     };
     let name_color = if named { PASS_PAPER } else { PASS_FAINT };
-    let stripe = face_color(key);
     let mut body = column![pass_top(name, key)]
         .spacing(18)
         .width(Fill)
@@ -16509,7 +16532,7 @@ fn wallet_pass(name: &str, line: &str, key: &str) -> Element<'static, Message> {
     body = body.push(pass_rule());
     body = body.push(pass_foot(key));
     let face = container(body).padding([22, 24]).width(Fill).height(Fill);
-    container(row![pass_stripe(stripe), face].height(Fill))
+    container(face)
         .height(280)
         .width(Fill)
         .clip(true)
@@ -16526,17 +16549,6 @@ fn pass_top(name: &str, key: &str) -> Element<'static, Message> {
     .align_y(iced::Alignment::Center)
     .width(Fill)
     .into()
-}
-
-fn pass_stripe(color: Color) -> Element<'static, Message> {
-    container(column![])
-        .width(8)
-        .height(Fill)
-        .style(move |_theme| container::Style {
-            background: Some(iced::Background::Color(color)),
-            ..Default::default()
-        })
-        .into()
 }
 
 fn pass_seal(name: &str, key: &str) -> Element<'static, Message> {
@@ -16923,6 +16935,9 @@ enum Mini {
     Quote,
     Send,
     Lamp,
+    Book,
+    Download,
+    Printer,
 }
 
 fn mini_button(
@@ -16939,7 +16954,7 @@ fn mini_button(
 
 fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
     use std::sync::OnceLock;
-    static HANDLES: OnceLock<[iced_image::Handle; 26]> = OnceLock::new();
+    static HANDLES: OnceLock<[iced_image::Handle; 32]> = OnceLock::new();
     let handles = HANDLES.get_or_init(|| {
         let ink = [0xED, 0xEA, 0xDE];
         let day = [0x1C, 0x19, 0x17];
@@ -16970,6 +16985,12 @@ fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
             iced_image::Handle::from_bytes(icon_png(day, send_ink)),
             iced_image::Handle::from_bytes(icon_png(ink, lamp_ink)),
             iced_image::Handle::from_bytes(icon_png(day, lamp_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, book_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, book_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, download_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, download_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, printer_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, printer_ink)),
         ]
     });
     let index = match kind {
@@ -16986,6 +17007,9 @@ fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
         Mini::Quote => 20,
         Mini::Send => 22,
         Mini::Lamp => 24,
+        Mini::Book => 26,
+        Mini::Download => 28,
+        Mini::Printer => 30,
     } + usize::from(!dark);
     handles
         .get(index)
@@ -17056,6 +17080,33 @@ fn lamp_ink(dx: f64, dy: f64) -> bool {
     let neck = (4.0..9.0).contains(&dy) && dx.abs() < 2.6;
     let base = (9.0..13.0).contains(&dy) && dx.abs() < 7.0 && !(10.2..=11.6).contains(&dy);
     ring || neck || base
+}
+
+/// Whether a point is on the outline of a box: inside it, and not inside it shrunk by `t`.
+fn on_frame(dx: f64, dy: f64, left: f64, top: f64, right: f64, bottom: f64, t: f64) -> bool {
+    let inside = |l: f64, tp: f64, r: f64, b: f64| dx >= l && dx <= r && dy >= tp && dy <= b;
+    inside(left, top, right, bottom) && !inside(left + t, top + t, right - t, bottom - t)
+}
+
+/// An open book: two pages meeting at a spine. Read.
+fn book_ink(dx: f64, dy: f64) -> bool {
+    on_frame(dx, dy, -20.0, -14.0, -0.5, 14.0, 3.2) || on_frame(dx, dy, 0.5, -14.0, 20.0, 14.0, 3.2)
+}
+
+/// An arrow down into a tray: save a file.
+fn download_ink(dx: f64, dy: f64) -> bool {
+    let stem = dx.abs() < 2.8 && (-18.0..2.0).contains(&dy);
+    let head = (-1.0..10.0).contains(&dy) && dx.abs() < (10.0 - dy) * 1.05;
+    let tray = (13.0..17.0).contains(&dy) && dx.abs() < 19.0;
+    let sides = (7.0..17.0).contains(&dy) && (16.0..19.5).contains(&dx.abs());
+    stem || head || tray || sides
+}
+
+/// A printer: a sheet going in, a body, and a sheet coming out.
+fn printer_ink(dx: f64, dy: f64) -> bool {
+    on_frame(dx, dy, -11.0, -18.0, 11.0, -6.0, 3.0)
+        || on_frame(dx, dy, -19.0, -6.0, 19.0, 9.0, 3.2)
+        || on_frame(dx, dy, -11.0, 3.0, 11.0, 18.0, 3.0)
 }
 
 /// A cross: add.

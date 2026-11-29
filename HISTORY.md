@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-08 — small style changes to the bars and the group banner
+
+The id card lost its colored stripe. Read, Export, and Print for a group are icons with hover labels. The people in a chat are on the same line as its name. The count in the Tasks bar sits on the title's baseline. The tags in the note's bar are held in the exact middle of the bar by a small layout widget, and a title that is cut off shows a `…`.
+
 ## 2026-12-07 — habits: ids, time of day, weekly totals, erasing, and the Day
 
 A habit is known by an id written on its line, so renaming it keeps its history, and lines with no id are given one the first time they are needed. Removing a habit asks and erases its check-ins, and check-ins that belong to no habit can be erased from the Habits view. A habit can have a time of day (`at:07:30`, or "at 7:30am" when typed). A habit done several times a day says how many that week asked for. A Day view puts tasks and habits for today in the order of the clock. Check-ins stay on this computer. Reminders are not built.
