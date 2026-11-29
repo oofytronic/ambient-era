@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-05 — the bar keeps its ends when the left panel is hidden
+
+With the panel hidden the bar's content kept to half the width, so its buttons were pressed together. It now spans the page in both cases.
+
 ## 2026-12-05 — a corner pill when the left panel is hidden, and no repeated heading
 
 With the left panel hidden, the saved mark and the globe are in a small pill at the lower left, and the top bar keeps only the message. Settings and light and dark remain in the panel. The big heading at the top of the Tasks list and the Habits page is gone on a wide window, since the bar says it.

@@ -6782,16 +6782,17 @@ impl App {
             Sheet::None if self.older.is_some() => plain("An earlier version"),
             Sheet::None => self.note_bar(),
         };
-        let mut bar = row![content]
+        // The content takes all the room there is, so it keeps its beginning and its end where
+        // they are whether or not there is anything after it.
+        let mut bar = row![container(content).width(Fill)]
             .spacing(12)
             .align_y(iced::Alignment::Center)
+            .width(Fill)
             .padding([10.0, self.gutter_x()]);
         // With the left panel hidden, what the window has to say is at the end of the bar. The
         // controls are in a pill at the corner (`status_pill`), not here.
         if !self.show_list {
-            bar = bar
-                .push(space().width(Fill))
-                .push(text(self.message.as_str()).size(12).color(ink.muted));
+            bar = bar.push(text(self.message.as_str()).size(12).color(ink.muted));
         }
         container(bar).width(Fill).into()
     }
@@ -7213,9 +7214,11 @@ impl App {
                 search,
             ]
             .spacing(8)
-            .align_y(iced::Alignment::Center),
+            .align_y(iced::Alignment::Center)
+            .width(Fill),
         ]
-        .spacing(4);
+        .spacing(4)
+        .width(Fill);
         if let Some(chat) = open
             && chat.members > 2
         {

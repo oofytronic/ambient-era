@@ -714,3 +714,63 @@ fn the_settings_links_find_their_sections_in_order() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The bar over a page spans the page, whether the left panel is shown or hidden: the last
+/// control in it stays at its end. With the panel hidden the bar once kept to half the width, and
+/// the controls were pressed together.
+#[test]
+fn the_bar_over_a_page_keeps_its_ends_with_the_left_panel_shown_or_hidden() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-bar-ends");
+    let size = Size::new(1400.0, 760.0);
+    let _ = app.update(Message::Resized(size));
+    app.chats = vec![ambient_cli::ConversationSummary {
+        id: "c".to_owned(),
+        label: "Key 12ab".to_owned(),
+        other: String::new(),
+        members: 2,
+        started: true,
+        others: vec!["aabbccdd11".to_owned()],
+    }];
+    let mut screen = Headless::new();
+    // Every box in a band of the window, as where it starts and ends across, and how wide it is.
+    fn boxes(node: &Node, at: Point, band: (f32, f32), out: &mut Vec<(f32, f32)>) {
+        let b = node.bounds();
+        let (x, y) = (at.x + b.x, at.y + b.y);
+        if y >= band.0 && y + b.height <= band.1 && b.width > 0.0 {
+            out.push((x + b.width, b.width));
+        }
+        for child in node.children() {
+            boxes(child, Point::new(x, y), band, out);
+        }
+    }
+    for open in [Message::ShowNotes, Message::ShowTasks, Message::ShowChat] {
+        let mut ends = Vec::new();
+        for show_list in [true, false] {
+            app.show_list = show_list;
+            app.show_context = false;
+            app.chat_id = Some("c".to_owned());
+            let _ = app.update(open.clone());
+            let (node, _) = screen.layout(&app, size);
+            // The bar is the band at the top of the page, the page the band under it. A spacer
+            // reaches the end by itself, so only boxes that are small, like buttons, are counted.
+            let (mut bar, mut page) = (Vec::new(), Vec::new());
+            boxes(&node, Point::ORIGIN, (0.0, 56.0), &mut bar);
+            boxes(&node, Point::ORIGIN, (90.0, 700.0), &mut page);
+            let last_control = bar
+                .iter()
+                .filter(|(_, width)| *width <= 140.0)
+                .map(|(right, _)| *right)
+                .fold(0.0_f32, f32::max);
+            let page_end = page.iter().map(|(right, _)| *right).fold(0.0_f32, f32::max);
+            ends.push((page_end, last_control));
+        }
+        for (page_end, last_control) in &ends {
+            assert!(
+                page_end - last_control < 100.0,
+                "the last control is not at the end of the bar: {ends:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

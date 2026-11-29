@@ -141,3 +141,5 @@ A wide window has no bar across the top of everything. The word Aerodash and the
 
 The saved mark and the globe go to a pill at the lower left of the window (`status_pill`, a layer in `view()`, wide windows only). The top bar does not get controls, only the window's message. Settings and light and dark stay in the panel, and the palette (`Ctrl+P`) also reaches both, so opening the panel is not the only way. On a wide window the bar says which view is open, so the big heading at the top of the Tasks list and of the Habits page is not drawn there. A narrow window has no bar, so it keeps the heading.
 
+A bar's content sits in a container of `Fill` width and anything after it (only the message, when the panel is hidden) is a plain shrinking piece. **Never put a second `Fill` thing, such as a spacer, in the bar's row next to the content:** the two split the width, and the bar's controls press together at half the page. The headless test `the_bar_over_a_page_keeps_its_ends_with_the_left_panel_shown_or_hidden` holds it.
+
