@@ -339,6 +339,11 @@ fn draw_backup_and_status(app: &mut App, screen: &mut Headless, size: Size) {
         screen.draw(app, size);
         let _ = app.update(Message::ShowSettings);
         screen.draw(app, size);
+        // The globe's card, from the panel and from the pill.
+        let _ = app.update(Message::ShowNotes);
+        app.sync_open = true;
+        screen.draw(app, size);
+        app.sync_open = false;
     }
     app.show_list = true;
     let _ = app.update(Message::ShowNotes);

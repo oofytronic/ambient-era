@@ -156,7 +156,7 @@ See [platforms.md](platforms.md).
 
 ## The bar for each tab
 
-- **The Tasks list still has its own large heading** (Today, Open) under the bar, which says the same. One of them can go.
+- **With the left panel hidden, Settings and light and dark need the panel** (or the palette). The pill holds only the saved mark and the globe.
 - **The window's message is small and under the list on the left.** A short line the person has to look for. If a message must be seen at once, it needs a better place.
 - **The note's bar holds the title, the tags, and the links in one row.** A note with very many tags makes the bar taller.
 

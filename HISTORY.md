@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-05 — a corner pill when the left panel is hidden, and no repeated heading
+
+With the left panel hidden, the saved mark and the globe are in a small pill at the lower left, and the top bar keeps only the message. Settings and light and dark remain in the panel. The big heading at the top of the Tasks list and the Habits page is gone on a wide window, since the bar says it.
+
 ## 2026-12-05 — no bar across the top, and a bar for each tab
 
 Aerodash and the window's message moved into the left panel, and the bar across the top of everything is gone. Each tab has its own bar over its page. A note's has its title, tags, links, and the focus button. Tasks has the view's name, its count, and the list's tools. Chat has the conversation's name, the pencil, and search. A narrow window is unchanged. Nothing stored changed.

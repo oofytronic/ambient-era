@@ -3292,6 +3292,16 @@ impl App {
                 16.0,
             ));
         }
+        if let Some(pill) = self.status_pill() {
+            layers = layers.push(
+                container(pill)
+                    .width(Fill)
+                    .height(Fill)
+                    .align_x(iced::alignment::Horizontal::Left)
+                    .align_y(iced::alignment::Vertical::Bottom)
+                    .padding(16),
+            );
+        }
         if let Some(notice) = self.backup_notice() {
             // The last layer, so it does not move anything under it in the tree, and it only
             // takes the presses that are on it. The rest of the window works as it did.
@@ -3468,22 +3478,23 @@ impl App {
         body.into()
     }
 
-    /// Settings, light and dark, whether the note is saved, and the globe.
-    fn status_cluster(&self) -> iced::widget::Row<'_, Message> {
-        let mut cluster = row![
-            icon_button(gear_handle(self.is_dark()), Message::ShowSettings),
-            icon_button(mode_handle(self.is_dark()), Message::ToggleTheme),
-        ]
-        .spacing(4)
-        .align_y(iced::Alignment::Center);
-        if self.notebook.is_some() && !self.editor_dirty() {
-            cluster = cluster.push(text("✓").size(18).color(Color::from_rgb8(46, 140, 96)));
+    /// A small pill at the lower left of the window, with the saved mark and the globe, while the
+    /// left panel is hidden. Settings and light and dark stay in the panel, so they are one press
+    /// away by opening it.
+    fn status_pill(&self) -> Option<Element<'_, Message>> {
+        if self.show_list || self.compact() || !self.has_screen() {
+            return None;
         }
-        cluster.push(anchored(
+        let mut pill = row![].spacing(4).align_y(iced::Alignment::Center);
+        if self.notebook.is_some() && !self.editor_dirty() {
+            pill = pill.push(text("✓").size(18).color(Color::from_rgb8(46, 140, 96)));
+        }
+        pill = pill.push(anchored(
             icon_button(globe_handle(self.globe_color()), Message::ToggleSyncPop),
             self.sync_open.then(|| self.sync_card()),
             Message::ToggleSyncPop,
-        ))
+        ));
+        Some(container(pill).padding([2, 10]).style(card_style).into())
     }
 
     /// The same at the bottom of the left panel: settings and the light and dark switch on the
@@ -4612,7 +4623,10 @@ impl App {
                 due.state(self.clock.today, self.clock.minutes) == due::State::Late
             })
         });
-        list = list.push(text("Today").font(serif()).size(32));
+        // On a wide window the bar over the page says which view this is. A narrow one has no bar.
+        if self.compact() {
+            list = list.push(text("Today").font(serif()).size(32));
+        }
         let habits_left = self.habits_left();
         let mut said: Vec<String> = Vec::new();
         if !open.is_empty() {
@@ -4697,7 +4711,9 @@ impl App {
                     .color(ink.muted),
             );
         } else if *view == TaskView::Done {
-            list = list.push(text("Done").font(serif()).size(32));
+            if self.compact() {
+                list = list.push(text("Done").font(serif()).size(32));
+            }
             if done.is_empty() {
                 list = list.push(
                     text("Nothing done.")
@@ -4718,7 +4734,9 @@ impl App {
         } else if open.is_empty() {
             list = list.push(text(self.empty_tasks()).font(serif()).size(32));
         } else {
-            list = list.push(text(heading).font(serif()).size(32));
+            if self.compact() {
+                list = list.push(text(heading).font(serif()).size(32));
+            }
             if let Some(held) = self.held_line(&open) {
                 list = list.push(text(held).size(14).color(ink.muted));
             }
@@ -6768,12 +6786,12 @@ impl App {
             .spacing(12)
             .align_y(iced::Alignment::Center)
             .padding([10.0, self.gutter_x()]);
-        // With the left panel hidden these have nowhere else to be, so they are at the end here.
+        // With the left panel hidden, what the window has to say is at the end of the bar. The
+        // controls are in a pill at the corner (`status_pill`), not here.
         if !self.show_list {
             bar = bar
-                .push(text(self.message.as_str()).size(12).color(ink.muted))
                 .push(space().width(Fill))
-                .push(self.status_cluster());
+                .push(text(self.message.as_str()).size(12).color(ink.muted));
         }
         container(bar).width(Fill).into()
     }
@@ -20814,13 +20832,27 @@ mod app_tests {
         assert!(app.focused());
         drop(app.view());
         let _ = app.update(Message::ToggleFocus);
-        // With the left panel hidden the controls and the message come to the bar.
+        // With the left panel hidden the message is in the bar, and the saved mark and the globe
+        // are in a pill at the lower left. With it shown, or on a narrow window, there is none.
+        assert!(app.status_pill().is_none());
         app.show_list = false;
         app.message = "Saved".to_owned();
+        assert!(app.status_pill().is_some());
         for screen in [Screen::Notes, Screen::Tasks, Screen::Chat] {
             app.screen = screen;
             drop(app.view());
         }
+        // The globe opens its card from the pill as it does from the panel.
+        let _ = app.update(Message::ToggleSyncPop);
+        assert!(app.sync_open);
+        drop(app.view());
+        let _ = app.update(Message::ToggleSyncPop);
+        let _ = app.update(Message::Resized(iced::Size::new(420.0, 760.0)));
+        assert!(
+            app.status_pill().is_none(),
+            "a narrow window has its bottom bar"
+        );
+        let _ = app.update(Message::Resized(iced::Size::new(1100.0, 720.0)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -190,13 +190,18 @@ impl App {
         );
         page = page.push(self.habit_preview());
         let mut list = column![
-            text("Habits").font(serif()).size(32),
             text("Check one off when you do it. A missed day does not undo the others.")
                 .size(14)
                 .color(ink.muted),
         ]
         .spacing(6)
         .width(Fill);
+        // On a wide window the bar over the page says Habits. A narrow one has no bar.
+        if self.compact() {
+            list = column![text("Habits").font(serif()).size(32), list]
+                .spacing(6)
+                .width(Fill);
+        }
         if self.habits.is_empty() {
             list = list.push(
                 text("Try “read every weekday”, “run 3 times a week”, “stretch mon wed fri”, or “water 8 times a day”.")
