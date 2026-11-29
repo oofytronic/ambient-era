@@ -2157,6 +2157,13 @@ impl App {
                 let was_compact = self.compact();
                 let was_beside = self.side_by_side_context();
                 self.size = size;
+                // A graph packed for a very different shape of window is packed again.
+                if let Some(graph) = &self.graph {
+                    let want = self.graph_aspect();
+                    if (want / graph.aspect).ln().abs() > 0.25 && graph.nodes.len() <= 400 {
+                        self.refresh_graph();
+                    }
+                }
                 // A panel that was beside the page does not jump over it when the window narrows.
                 if was_beside && !self.side_by_side_context() {
                     self.show_context = false;
@@ -8427,6 +8434,16 @@ impl App {
         self.refresh_graph();
     }
 
+    /// The shape of the room the graph is drawn in, width over height.
+    fn graph_aspect(&self) -> f32 {
+        let width = if self.compact() {
+            self.size.width
+        } else {
+            self.pane_inner() + 56.0
+        };
+        (width / (self.size.height - 120.0).max(200.0)).clamp(0.4, 2.5)
+    }
+
     fn refresh_graph(&mut self) {
         if !self.graph_open {
             self.graph = None;
@@ -8452,7 +8469,8 @@ impl App {
         } else {
             &self.catalog
         };
-        self.graph = Some(Arc::new(build_graph(shown, &self.graph_edges)));
+        let aspect = self.graph_aspect();
+        self.graph = Some(Arc::new(build_graph(shown, &self.graph_edges, aspect)));
     }
 
     fn install_latest(&mut self) -> bool {
@@ -13853,6 +13871,8 @@ struct GraphData {
     edges: Vec<(usize, usize)>,
     /// The box that holds every circle: left, top, right, bottom.
     bounds: (f32, f32, f32, f32),
+    /// The width over the height of the canvas the groups were packed for.
+    aspect: f32,
 }
 
 /// The room one dot takes in its group, and the space kept round a group's dots.
@@ -13864,7 +13884,7 @@ const GROUP_GAP: f32 = 60.0;
 /// in a last group of its own. Each group is laid out on its own, then the groups are moved
 /// apart, with the ones that link to each other kept nearest. All of it is fixed, so the same
 /// notes give the same picture.
-fn build_graph(catalog: &[NoteSummary], links: &[(String, String)]) -> GraphData {
+fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32) -> GraphData {
     let notes: Vec<&NoteSummary> = catalog.iter().filter(|note| !is_tasks_note(note)).collect();
     let tops: Vec<Option<(String, String)>> = notes.iter().map(|note| graph_top(note)).collect();
     // The second part of the same tag, which is a circle inside the group's circle.
@@ -13907,7 +13927,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)]) -> GraphData
 
     // The groups apart from each other, nearest where they link most.
     let between = links_between(&edges, &group_of, count);
-    let centers = place_groups(&radius, &between, GROUP_GAP);
+    let centers = place_groups(&radius, &between, GROUP_GAP, aspect);
 
     let mut groups: Vec<GraphGroup> = (0..count)
         .map(|group| {
@@ -13963,6 +13983,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)]) -> GraphData
         groups,
         edges,
         bounds,
+        aspect,
     }
 }
 
@@ -14119,7 +14140,7 @@ fn settle_nested(
         inside.push(spots);
     }
     let between = links_between(edges, &part_of, parts.len());
-    let mut centers = place_groups(&radii, &between, GROUP_GAP * 0.35);
+    let mut centers = place_groups(&radii, &between, GROUP_GAP * 0.35, 1.0);
     // The middle of the circles is the middle of the group.
     let share = centers.len().max(1) as f32;
     let mean = centers
@@ -14237,17 +14258,26 @@ fn settle_group(members: &[usize], edges: &[(usize, usize)]) -> Vec<(f32, f32)> 
 
 /// Centers for circles of these radii, none touching another, with the pairs that have the most
 /// links between them kept nearest. `between[a][b]` is how many links join group `a` and `b`.
+/// `aspect` is the width over the height of the room they will be drawn in: the circles are
+/// squeezed toward the middle harder on the short side, so a wide window gets a wide spread and
+/// the whole picture can be drawn larger.
 #[allow(clippy::cast_precision_loss)]
-fn place_groups(radius: &[f32], between: &[Vec<u32>], gap: f32) -> Vec<(f32, f32)> {
+fn place_groups(radius: &[f32], between: &[Vec<u32>], gap: f32, aspect: f32) -> Vec<(f32, f32)> {
     let n = radius.len();
     let mut at: Vec<(f32, f32)> = Vec::with_capacity(n);
     let mut reach = 0.0_f32;
+    // The squeeze on each side: the short side is pulled in harder than the long one.
+    let stretch = aspect.clamp(0.4, 2.5).sqrt();
+    let (pull_x, pull_y) = (0.01 / stretch, 0.01 * stretch);
     for (k, r) in radius.iter().enumerate() {
         let turn = k as f32 * 2.399_963;
         reach += r + gap * 0.5;
-        at.push((reach * 0.6 * turn.cos(), reach * 0.6 * turn.sin()));
+        at.push((
+            reach * 0.6 * turn.cos() * stretch,
+            reach * 0.6 * turn.sin() / stretch,
+        ));
     }
-    for _ in 0..300 {
+    for _ in 0..400 {
         let mut push = vec![(0.0_f32, 0.0_f32); n];
         for a in 0..n {
             for b in (a + 1)..n {
@@ -14260,12 +14290,13 @@ fn place_groups(radius: &[f32], between: &[Vec<u32>], gap: f32) -> Vec<(f32, f32
                     radius.get(a).copied().unwrap_or(0.0),
                     radius.get(b).copied().unwrap_or(0.0),
                 );
-                let want = ra + rb + gap;
                 let linked = between
                     .get(a)
                     .and_then(|row| row.get(b))
                     .copied()
                     .unwrap_or(0);
+                // Groups that link may sit closer than groups that do not.
+                let want = ra + rb + if linked > 0 { gap * 0.6 } else { gap };
                 // Too close: apart. Linked and far: a little nearer, never inside `want`.
                 let move_by = if far < want {
                     -(want - far) * 0.5
@@ -14287,8 +14318,8 @@ fn place_groups(radius: &[f32], between: &[Vec<u32>], gap: f32) -> Vec<(f32, f32
             }
         }
         for (spot, force) in at.iter_mut().zip(&push) {
-            spot.0 += force.0;
-            spot.1 += force.1;
+            spot.0 += force.0 - spot.0 * pull_x;
+            spot.1 += force.1 - spot.1 * pull_y;
         }
     }
     at
@@ -14349,14 +14380,14 @@ impl GraphCam {
 
 impl GraphView {
     /// How the world fits the canvas: the scale, and where the world's left and top land. The
-    /// scale is the same both ways, so a circle stays round, and it is never more than 1.3 so a
-    /// few notes are not blown up.
+    /// scale is the same both ways, so a circle stays round. A lone group is drawn as large as the
+    /// room allows, up to four times, so what is selected fills the page.
     fn fit(&self, bounds: iced::Rectangle) -> (f32, f32, f32) {
         let (left, top, right, bottom) = self.data.bounds;
         let (world_w, world_h) = ((right - left).max(1.0), (bottom - top).max(1.0));
         let room_w = (bounds.width - GRAPH_MARGIN * 2.0).max(40.0);
         let room_h = (bounds.height - GRAPH_MARGIN * 2.0).max(40.0);
-        let scale = (room_w / world_w).min(room_h / world_h).min(1.3);
+        let scale = (room_w / world_w).min(room_h / world_h).min(4.0);
         let x = GRAPH_MARGIN + (room_w - world_w * scale) / 2.0 - left * scale;
         let y = GRAPH_MARGIN + (room_h - world_h * scale) / 2.0 - top * scale;
         // The look is a zoom about the middle, then a slide. It is the same line for every dot.
@@ -14388,10 +14419,11 @@ impl GraphView {
             let middle = self.spot(group.x, group.y, area);
             let circle = canvas::Path::circle(middle, group.r * scale);
             // A circle inside a circle is a little paler, with a thinner line and smaller name.
+            let grow = scale.sqrt().clamp(1.0, 1.8);
             let (wash, line, size) = if group.depth == 0 {
-                (0.13, 0.4, 13.0)
+                (0.13, 0.4, 13.0 * grow)
             } else {
-                (0.10, 0.5, 11.0)
+                (0.10, 0.5, 11.0 * grow)
             };
             frame.fill(&circle, Color { a: wash, ..color });
             frame.stroke(
@@ -14584,18 +14616,22 @@ impl canvas::Program<Message> for GraphView {
                     }),
             );
         }
-        let few = self.data.nodes.len() <= 30;
+        // When the picture is drawn large, the dots and the words grow a little with it.
+        let grow = scale.sqrt().clamp(1.0, 1.8);
+        // Dots far enough apart to name each one are named, however many there are.
+        let few = self.data.nodes.len() <= 30 || scale * DOT_ROOM >= 70.0;
         for (index, node) in self.data.nodes.iter().enumerate() {
             let spot = self.spot(node.x, node.y, area);
             let color = shade_of(node.group);
             let chosen = mine == Some(index);
-            let radius = if chosen {
-                7.0
-            } else if state.over == Some(index) {
-                6.0
-            } else {
-                5.0
-            };
+            let radius = grow
+                * if chosen {
+                    7.0
+                } else if state.over == Some(index) {
+                    6.0
+                } else {
+                    5.0
+                };
             frame.fill(&canvas::Path::circle(spot, radius), color);
             frame.stroke(
                 &canvas::Path::circle(spot, radius),
@@ -14616,9 +14652,9 @@ impl canvas::Program<Message> for GraphView {
                 frame.fill_text(canvas::Text {
                     content: node.title.clone(),
                     position: iced::Point::new(spot.x + radius + 5.0, spot.y),
-                    max_width: 110.0,
+                    max_width: 110.0 * grow,
                     color: ink.text,
-                    size: iced::Pixels(12.0),
+                    size: iced::Pixels(12.0 * grow),
                     font: sans(),
                     align_y: iced::alignment::Vertical::Center,
                     ..canvas::Text::default()
@@ -18110,7 +18146,7 @@ mod app_tests {
         }
         catalog.push(summary("solo", &[]));
         let links = vec![("n0".to_owned(), "r0".to_owned())];
-        let graph = super::build_graph(&catalog, &links);
+        let graph = super::build_graph(&catalog, &links, 1.5);
         assert_eq!(
             graph.groups.len(),
             4,
@@ -18148,9 +18184,65 @@ mod app_tests {
             assert!(group.x - group.r >= left - 0.01 && group.x + group.r <= right + 0.01);
             assert!(group.y - group.r >= top - 0.01 && group.y + group.r <= bottom + 0.01);
         }
-        let again = super::build_graph(&catalog, &links);
+        let again = super::build_graph(&catalog, &links, 1.5);
         assert_eq!(format!("{graph:?}"), format!("{again:?}"));
-        assert_eq!(super::build_graph(&[], &[]).nodes.len(), 0);
+        assert_eq!(super::build_graph(&[], &[], 1.5).nodes.len(), 0);
+    }
+
+    /// How large the graph is drawn in a canvas: the scale `fit` finds.
+    fn drawn_scale(graph: &super::GraphData, canvas: iced::Size) -> f32 {
+        let view = super::GraphView {
+            cam: super::GraphCam::default(),
+            data: std::sync::Arc::new(super::GraphData {
+                nodes: Vec::new(),
+                groups: Vec::new(),
+                edges: Vec::new(),
+                bounds: graph.bounds,
+                aspect: graph.aspect,
+            }),
+            selected: None,
+        };
+        view.fit(iced::Rectangle::new(iced::Point::ORIGIN, canvas))
+            .0
+    }
+
+    #[test]
+    fn a_lone_group_fills_the_page_and_groups_are_packed_for_the_window() {
+        let canvas = iced::Size::new(1000.0, 560.0);
+        // One group of a few notes is drawn big, well past the old limit of 1.3.
+        let lone: Vec<_> = (0..5)
+            .map(|n| summary(&format!("n{n}"), &["Solo"]))
+            .collect();
+        let one = super::build_graph(&lone, &[], 1.8);
+        assert!(
+            drawn_scale(&one, canvas) > 2.0,
+            "{}",
+            drawn_scale(&one, canvas)
+        );
+        // Five groups of unequal size, packed for a wide window, are drawn larger than the same
+        // groups packed for a square one.
+        let mut many = Vec::new();
+        for (group, count) in [("a", 12), ("b", 3), ("c", 7), ("d", 1), ("e", 5)] {
+            for index in 0..count {
+                many.push(summary(&format!("{group}{index}"), &[group]));
+            }
+        }
+        let wide = super::build_graph(&many, &[], 1.8);
+        let square = super::build_graph(&many, &[], 1.0);
+        let (w, s) = (drawn_scale(&wide, canvas), drawn_scale(&square, canvas));
+        assert!(w > s * 1.1, "wide {w}, square {s}");
+        // And none of the circles touch.
+        for (i, first) in wide.groups.iter().enumerate() {
+            for second in wide.groups.iter().skip(i + 1) {
+                let far = (first.x - second.x).hypot(first.y - second.y);
+                assert!(
+                    far >= first.r + second.r,
+                    "{} touches {}",
+                    first.name,
+                    second.name
+                );
+            }
+        }
     }
 
     #[test]
@@ -18166,7 +18258,7 @@ mod app_tests {
             ("a1".to_owned(), "b1".to_owned()),
             ("a2".to_owned(), "b2".to_owned()),
         ];
-        let graph = super::build_graph(&catalog, &links);
+        let graph = super::build_graph(&catalog, &links, 1.5);
         let far = |x: usize, y: usize| {
             let (first, second) = (&graph.groups[x], &graph.groups[y]);
             (first.x - second.x).hypot(first.y - second.y)
@@ -19471,7 +19563,7 @@ mod app_tests {
             summary("d", &["Novel"]),
             summary("e", &["Notes"]),
         ];
-        let graph = super::build_graph(&catalog, &[("a".to_owned(), "c".to_owned())]);
+        let graph = super::build_graph(&catalog, &[("a".to_owned(), "c".to_owned())], 1.5);
         let tops: Vec<_> = graph.groups.iter().filter(|g| g.depth == 0).collect();
         let subs: Vec<_> = graph.groups.iter().filter(|g| g.depth == 1).collect();
         assert_eq!(tops.len(), 2, "Notes and Novel");
@@ -19505,7 +19597,7 @@ mod app_tests {
         assert!((one.x - two.x).hypot(one.y - two.y) >= one.r + two.r);
         // With no second parts it is the plain group as before.
         assert!(
-            super::build_graph(&[summary("x", &["Solo"])], &[])
+            super::build_graph(&[summary("x", &["Solo"])], &[], 1.5)
                 .groups
                 .iter()
                 .all(|g| g.depth == 0)

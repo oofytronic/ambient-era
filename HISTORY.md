@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — the graph uses the room
+
+A group opened alone is drawn as large as the page allows, where it was held to 1.3 times and looked small. The groups are packed for the shape of the window, and dots and names grow a little when the picture is large, with names shown whenever the dots are far enough apart.
+
 ## 2026-12-05 — the bars go to two lines when their page is narrow
 
 Measuring crowded screens at every width found nothing running past the right edge, but the note's bar was 100 to 240 pixels tall with many tags and the Tasks tools wrapped one under another. A bar is now one line when its page is 700 pixels or more (and a note has three tags or fewer), and two lines when not. Two tests hold it: no overflow in six crowded screens at every width, and a limit on bar height.
