@@ -336,6 +336,8 @@ struct App {
     habit_open: Option<String>,
     habit_month: (i32, u32),
     habit_draft: String,
+    /// The habit being asked about removing, by key.
+    habit_confirm: Option<String>,
     subtask_for: Option<(String, usize)>,
     subtask_text: String,
     /// Add the task as typed, with no dates or priority read out of the words.
@@ -773,7 +775,11 @@ enum Message {
     HabitMonth(i32),
     HabitDraft(String),
     HabitAdd,
+    /// Ask first: the habit's check-ins are erased with it.
+    HabitAskRemove(String),
+    HabitKeep,
     HabitRemove(String),
+    HabitEraseOrphans,
     HabitEdit(String),
     /// Bring a deleted note back, as it read before.
     RestoreNote(String),
@@ -1028,6 +1034,8 @@ enum TaskView {
     Note(String),
     /// The habits, and how they are going.
     Habits,
+    /// What today holds, in the order of the clock: tasks and habits together.
+    Day,
 }
 
 /// One note in a reading of a group.
@@ -1415,6 +1423,7 @@ impl App {
             habit_open: None,
             habit_month: (2026, 1),
             habit_draft: String::new(),
+            habit_confirm: None,
             subtask_for: None,
             subtask_text: String::new(),
             quick_literal: false,
@@ -2814,8 +2823,12 @@ impl App {
                 Task::none()
             }
             Message::HabitCheck { key, day } => {
+                // A habit with no id of its own is given one first, so what is checked is kept
+                // under it.
+                let adopt = self.adopt_habit_ids();
+                let key = self.habit_key_now(&key);
                 self.check_habit(&key, &day);
-                Task::none()
+                adopt
             }
             Message::HabitOpen(key) => {
                 self.refresh_clock();
@@ -2841,7 +2854,19 @@ impl App {
                 Task::none()
             }
             Message::HabitAdd => self.add_habit(),
+            Message::HabitAskRemove(key) => {
+                self.habit_confirm = Some(key);
+                Task::none()
+            }
+            Message::HabitKeep => {
+                self.habit_confirm = None;
+                Task::none()
+            }
             Message::HabitRemove(key) => self.remove_habit(&key),
+            Message::HabitEraseOrphans => {
+                self.erase_orphan_checkins();
+                Task::none()
+            }
             Message::HabitEdit(key) => {
                 let found = self.habits_note_id().zip(
                     self.habits
@@ -3145,8 +3170,13 @@ impl App {
                 if self.compact() {
                     self.detail = true;
                 }
+                let habits = view == TaskView::Habits;
                 self.task_view = view;
-                Task::none()
+                if habits {
+                    self.adopt_habit_ids()
+                } else {
+                    Task::none()
+                }
             }
             Message::ToggleTasksNote => {
                 self.tasks_note_open = !self.tasks_note_open;
@@ -3835,8 +3865,10 @@ impl App {
             let n = count(&view);
             let habits_next = view == TaskView::Today;
             panel = panel.push(self.task_view_row(name, n, 0, view));
-            // Habits come right after Today, since they are what Today is for too.
+            // The Day and the Habits come right after Today, since they are what Today is for too.
             if habits_next {
+                let planned = count(&TaskView::Day) + self.habits_due_today().len();
+                panel = panel.push(self.task_view_row("Day", planned, 0, TaskView::Day));
                 panel = panel.push(self.habits_view_row());
             }
         }
@@ -4789,6 +4821,9 @@ impl App {
         if *view == TaskView::Today && (!self.tasks.is_empty() || !self.habits.is_empty()) {
             return self.today_list(ink, &open, &done);
         }
+        if *view == TaskView::Day {
+            return self.day_list();
+        }
         let heading = self.task_view_name();
         if self.tasks.is_empty() {
             list = list.push(text("Nothing to do yet.").font(serif()).size(32));
@@ -4845,6 +4880,7 @@ impl App {
             TaskView::NoDate => "Nothing without a date.".to_owned(),
             TaskView::Done => "Nothing done.".to_owned(),
             TaskView::Habits => "No habits yet.".to_owned(),
+            TaskView::Day => "Nothing planned for today.".to_owned(),
             TaskView::Open => "Nothing to do.".to_owned(),
             TaskView::Group(name) => format!("Nothing in {name}."),
             TaskView::Note(_) => "Nothing in this note.".to_owned(),
@@ -4985,6 +5021,7 @@ impl App {
             TaskView::Open => true,
             TaskView::Done => task.done,
             TaskView::Habits => false,
+            TaskView::Day => !task.done && task.due.is_some_and(|due| due.date == self.clock.today),
             TaskView::Today => {
                 !task.done && matches!(state, Some(due::State::Today | due::State::Late))
             }
@@ -5387,6 +5424,7 @@ impl App {
             TaskView::NoDate => "No date".to_owned(),
             TaskView::Done => "Done".to_owned(),
             TaskView::Habits => "Habits".to_owned(),
+            TaskView::Day => "Day".to_owned(),
             TaskView::Group(key) => self
                 .catalog
                 .iter()
@@ -5841,14 +5879,20 @@ impl App {
             self.say("Write the habit first.");
             return Task::none();
         }
-        let (name, schedule, target) = habits::parse_phrase(&typed);
+        let read = habits::parse_typed(&typed);
         let habit = habits::Habit {
-            name,
-            schedule,
-            target,
+            name: read.name,
+            schedule: read.schedule,
+            target: read.target,
+            at: read.at,
+            id: self.fresh_habit_id(),
             line: 0,
         };
-        if self.habits.iter().any(|have| have.key() == habit.key()) {
+        if self
+            .habits
+            .iter()
+            .any(|have| habits::key_of(&have.name) == habits::key_of(&habit.name))
+        {
             self.say("That habit is already there.");
             return Task::none();
         }
@@ -5875,14 +5919,14 @@ impl App {
         self.write_note(&id, &title, &next)
     }
 
-    /// Take a habit's line out of its note. Its check-ins stay, so adding it again brings them
-    /// back.
+    /// Take a habit's line out of its note, and erase its check-ins from this computer.
     fn remove_habit(&mut self, key: &str) -> Task<Message> {
-        let Some(line) = self
+        self.habit_confirm = None;
+        let Some((line, name_key)) = self
             .habits
             .iter()
             .find(|habit| habit.key() == key)
-            .map(|habit| habit.line)
+            .map(|habit| (habit.line, habits::key_of(&habit.name)))
         else {
             return Task::none();
         };
@@ -5905,8 +5949,117 @@ impl App {
         if self.habit_open.as_deref() == Some(key) {
             self.habit_open = None;
         }
-        self.say("Removed. Its check-ins are kept if you add it again.");
+        let erased = self.habit_log.remove(key).map_or(0, |counts| counts.len())
+            + self
+                .habit_log
+                .remove(&name_key)
+                .map_or(0, |counts| counts.len());
+        self.keep_habit_log();
+        self.say(&format!(
+            "Removed, with its {erased} {}.",
+            if erased == 1 { "check-in" } else { "check-ins" }
+        ));
+        self.habits.retain(|habit| habit.key() != key);
         self.write_note(&id, &title, &lines.join("\n"))
+    }
+
+    fn keep_habit_log(&mut self) {
+        if let Err(err) = profile::store_habit_log(&self.dir, &self.habit_log) {
+            self.say(&err);
+        }
+    }
+
+    /// An id for a new habit that no habit has.
+    fn fresh_habit_id(&self) -> String {
+        loop {
+            let id: String = ambient_cli::random_name()
+                .unwrap_or_default()
+                .chars()
+                .take(8)
+                .collect();
+            if id.len() == 8 && !self.habits.iter().any(|habit| habit.id == id) {
+                return id;
+            }
+        }
+    }
+
+    /// The key a habit is now known by, given the key it was known by when it was shown.
+    fn habit_key_now(&self, shown: &str) -> String {
+        self.habits
+            .iter()
+            .find(|habit| habit.key() == shown || habits::key_of(&habit.name) == shown)
+            .map_or_else(|| shown.to_owned(), habits::Habit::key)
+    }
+
+    /// Give every habit line with no id one, and move what was kept under its name to the id, so
+    /// renaming the habit in the note keeps its history. One write of the Habits note.
+    fn adopt_habit_ids(&mut self) -> Task<Message> {
+        let bare: Vec<usize> = self
+            .habits
+            .iter()
+            .enumerate()
+            .filter(|(_, habit)| habit.id.is_empty())
+            .map(|(at, _)| at)
+            .collect();
+        if bare.is_empty() {
+            return Task::none();
+        }
+        let Some(note) = self.habits_note_id() else {
+            return Task::none();
+        };
+        let Some((body, conflict, title)) = self.task_source(&note) else {
+            return Task::none();
+        };
+        if conflict {
+            return Task::none();
+        }
+        let mut lines: Vec<String> = body.split('\n').map(str::to_owned).collect();
+        for at in bare {
+            let id = self.fresh_habit_id();
+            let Some(habit) = self.habits.get_mut(at) else {
+                continue;
+            };
+            let name_key = habits::key_of(&habit.name);
+            habit.id.clone_from(&id);
+            if let Some(slot) = lines.get_mut(habit.line) {
+                *slot = habit.write();
+            }
+            if let Some(counts) = self.habit_log.remove(&name_key) {
+                self.habit_log.entry(id).or_default().extend(counts);
+            }
+        }
+        self.keep_habit_log();
+        self.write_note(&note, &title, &lines.join("\n"))
+    }
+
+    /// The keys in the check-in file that no habit in the note has: what was kept of a habit that
+    /// is gone. Empty while there is no Habits note to compare with.
+    fn orphan_checkins(&self) -> Vec<String> {
+        if self.habits_note_id().is_none() {
+            return Vec::new();
+        }
+        self.habit_log
+            .keys()
+            .filter(|key| !self.habits.iter().any(|habit| habit.key() == **key))
+            .cloned()
+            .collect()
+    }
+
+    fn erase_orphan_checkins(&mut self) {
+        let orphans = self.orphan_checkins();
+        if orphans.is_empty() {
+            return;
+        }
+        let days: usize = orphans
+            .iter()
+            .filter_map(|key| self.habit_log.remove(key))
+            .map(|counts| counts.len())
+            .sum();
+        self.keep_habit_log();
+        self.say(&format!(
+            "Erased {days} {} of habits that are gone.",
+            if days == 1 { "check-in" } else { "check-ins" }
+        ));
     }
 
     fn task_source(&self, id: &str) -> Option<(String, bool, String)> {
@@ -6445,6 +6598,11 @@ impl App {
                 Message::ShowTaskView(TaskView::Open),
             ),
             ("Habits", "Tasks", Message::ShowTaskView(TaskView::Habits)),
+            (
+                "The day in order of time",
+                "Tasks",
+                Message::ShowTaskView(TaskView::Day),
+            ),
             ("Show or hide done tasks", "Tasks", Message::ToggleDone),
             ("Clear done tasks", "Tasks", Message::AskClearDone),
             ("Back up now", "Settings", Message::BackUp),
@@ -20453,7 +20611,9 @@ mod app_tests {
         assert_eq!(app.habits[0].schedule, super::habits::Schedule::PerWeek(3));
         let id = app.habits_note_id().expect("the note was made");
         let (body, _, _) = app.task_source(&id).expect("its text");
-        assert_eq!(body, "- run habit:3/week\n");
+        let run_id = app.habits[0].id.clone();
+        assert_eq!(run_id.len(), 8, "a habit is given an id when it is made");
+        assert_eq!(body, format!("- run habit:3/week id:{run_id}\n"));
         // A second goes on a new line, and the same name is not added twice.
         let _ = app.update(Message::HabitDraft("read every weekday".to_owned()));
         let _ = app.update(Message::HabitAdd);
@@ -20463,7 +20623,29 @@ mod app_tests {
         settle(&mut app);
         assert_eq!(app.habits.len(), 2);
         let (body, _, _) = app.task_source(&id).expect("its text");
-        assert_eq!(body, "- run habit:3/week\n- read habit:weekdays\n");
+        let read_id = app.habits[1].id.clone();
+        assert_ne!(read_id, run_id);
+        assert_eq!(
+            body,
+            format!("- run habit:3/week id:{run_id}\n- read habit:weekdays id:{read_id}\n")
+        );
+        // A time of day in the words is kept on the line.
+        let _ = app.update(Message::HabitDraft(
+            "stretch at 7:30am mon wed fri".to_owned(),
+        ));
+        let _ = app.update(Message::HabitAdd);
+        settle(&mut app);
+        let stretch = app
+            .habits
+            .iter()
+            .find(|h| h.name == "stretch")
+            .expect("stretch");
+        assert_eq!(stretch.at, Some(7 * 60 + 30));
+        let (body, _, _) = app.task_source(&id).expect("its text");
+        assert!(
+            body.contains("- stretch habit:mon,wed,fri at:07:30 id:"),
+            "{body}"
+        );
         drop(app.view());
         // The note is a note: a line written in it by hand is a habit, and other lines are words.
         let _ = write_snapshot(
@@ -20491,6 +20673,15 @@ mod app_tests {
             settle(&mut app);
         }
         let today = app.clock.today.to_string();
+        let key_of = |app: &App, name: &str| {
+            app.habits
+                .iter()
+                .find(|habit| habit.name == name)
+                .map(super::habits::Habit::key)
+                .expect("a habit")
+        };
+        let (meditate, water) = (key_of(&app, "meditate"), key_of(&app, "water"));
+        assert_eq!(meditate.len(), 8, "known by an id, not by its name");
         // Friday: meditate and water are asked for, and stretch (Saturday) is not.
         let due: Vec<&str> = app
             .habits_due_today()
@@ -20506,49 +20697,49 @@ mod app_tests {
                 day: day.to_owned(),
             });
         };
-        check(&mut app, "meditate", &today);
+        check(&mut app, &meditate, &today);
         assert_eq!(app.habits_left(), 1);
         // Again clears it. A count goes up one at a time and clears after the last.
-        check(&mut app, "meditate", &today);
+        check(&mut app, &meditate, &today);
         assert_eq!(app.habits_left(), 2);
         for want in [1, 2, 3, 0] {
-            check(&mut app, "water", &today);
+            check(&mut app, &water, &today);
             let kept = app
                 .habit_log
-                .get("water")
+                .get(&water)
                 .and_then(|c| c.get(&today))
                 .copied()
                 .unwrap_or(0);
             assert_eq!(kept, want);
         }
-        check(&mut app, "meditate", &today);
-        check(&mut app, "meditate", "2026-11-18");
+        check(&mut app, &meditate, &today);
+        check(&mut app, &meditate, "2026-11-18");
         // A day that is not a day, and a habit that is not there, change nothing.
-        check(&mut app, "meditate", "nonsense");
+        check(&mut app, &meditate, "nonsense");
         check(&mut app, "nothing", &today);
         assert_eq!(app.habit_log.len(), 1);
         // It is on this computer's disk, and comes back.
         let again = super::profile::load_habit_log(&dir);
         assert_eq!(
-            again.get("meditate").map(std::collections::BTreeMap::len),
+            again.get(&meditate).map(std::collections::BTreeMap::len),
             Some(2)
         );
         assert_eq!(again, app.habit_log);
         drop(app.view());
         // The Habits page, with a month open and moved back, and a past day filled in.
         let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
-        let _ = app.update(Message::HabitOpen("meditate".to_owned()));
+        let _ = app.update(Message::HabitOpen(meditate.clone()));
         assert_eq!(app.habit_month, (2026, 11));
         let _ = app.update(Message::HabitMonth(-1));
         assert_eq!(app.habit_month, (2026, 10));
         drop(app.view());
-        let _ = app.update(Message::HabitOpen("meditate".to_owned()));
+        let _ = app.update(Message::HabitOpen(meditate.clone()));
         assert!(app.habit_open.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_habit_is_taken_out_of_its_note_and_its_check_ins_come_back_with_it() {
+    fn a_habit_is_taken_out_of_its_note_after_asking_and_its_check_ins_go_with_it() {
         let _turn = one_at_a_time();
         let (mut app, dir) = on_tasks("habit-remove");
         for typed in ["read every weekday", "run 3 times a week"] {
@@ -20557,30 +20748,181 @@ mod app_tests {
             settle(&mut app);
         }
         let today = app.clock.today.to_string();
+        let read = app.habits[0].key();
+        let run = app.habits[1].key();
         let _ = app.update(Message::HabitCheck {
-            key: "read".to_owned(),
+            key: read.clone(),
             day: today,
         });
-        let _ = app.update(Message::HabitRemove("read".to_owned()));
+        assert!(app.habit_log.contains_key(&read));
+        // Removing asks first and takes nothing until it is said yes.
+        let _ = app.update(Message::HabitAskRemove(read.clone()));
+        assert_eq!(app.habit_confirm.as_deref(), Some(read.as_str()));
+        drop(app.view());
+        let _ = app.update(Message::HabitKeep);
+        assert!(app.habit_confirm.is_none());
+        assert_eq!(app.habits.len(), 2);
+        let _ = app.update(Message::HabitAskRemove(read.clone()));
+        let _ = app.update(Message::HabitRemove(read.clone()));
         settle(&mut app);
         assert_eq!(app.habits.len(), 1);
         let id = app.habits_note_id().expect("note");
         assert_eq!(
             app.task_source(&id).expect("text").0,
-            "- run habit:3/week\n"
+            format!("- run habit:3/week id:{run}\n")
         );
-        assert!(app.habit_log.contains_key("read"), "the check-ins are kept");
+        assert!(
+            !app.habit_log.contains_key(&read),
+            "the check-ins are erased"
+        );
+        assert!(
+            super::profile::load_habit_log(&dir).is_empty(),
+            "on disk too"
+        );
+        // The same words again are a new habit with nothing kept.
         let _ = app.update(Message::HabitDraft("read every weekday".to_owned()));
         let _ = app.update(Message::HabitAdd);
         settle(&mut app);
         assert_eq!(
             app.habits_left(),
-            1,
-            "read is done today again, run is still asked for"
+            2,
+            "read is open again, and run is asked for"
         );
         // Edit in the note opens it on the habit's line.
-        let _ = app.update(Message::HabitEdit("run".to_owned()));
+        let _ = app.update(Message::HabitEdit(run));
         assert_eq!(app.selected.as_deref(), Some(id.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_habit_written_by_hand_is_given_an_id_and_keeps_its_history_when_renamed() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("habit-ids");
+        let _ = app.update(Message::HabitDraft("water".to_owned()));
+        let _ = app.update(Message::HabitAdd);
+        settle(&mut app);
+        let note = app.habits_note_id().expect("note");
+        // A line with no id, as an older version or a person wrote it, and a check-in under its
+        // name, as an older version kept it.
+        let _ = write_snapshot(&dir, Some(&note), "Habits", "- run habit:3/week\n").expect("edit");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::ShowTasks);
+        let today = app.clock.today.to_string();
+        app.habit_log
+            .insert("run".to_owned(), std::iter::once((today, 1)).collect());
+        assert_eq!(
+            app.habits[0].key(),
+            "run",
+            "known by its name until it has an id"
+        );
+        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        settle(&mut app);
+        let id = app.habits[0].id.clone();
+        assert_eq!(id.len(), 8);
+        let (body, _, _) = app.task_source(&note).expect("text");
+        assert_eq!(body, format!("- run habit:3/week id:{id}\n"));
+        assert!(!app.habit_log.contains_key("run"), "moved to the id");
+        assert_eq!(
+            app.habit_log.get(&id).map(std::collections::BTreeMap::len),
+            Some(1)
+        );
+        // Renaming it in the note keeps the history, because the id is what it is known by.
+        let renamed = format!("- jog habit:3/week id:{id}\n");
+        let _ = write_snapshot(&dir, Some(&note), "Habits", &renamed).expect("rename");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::ShowTasks);
+        assert_eq!(app.habits[0].name, "jog");
+        assert_eq!(app.habits[0].key(), id);
+        assert_eq!(app.counts_of(&app.habits[0]).len(), 1);
+        // A copied line keeps one habit, not two.
+        let copied = format!("- jog habit:3/week id:{id}\n- jog copy habit:daily id:{id}\n");
+        let _ = write_snapshot(&dir, Some(&note), "Habits", &copied).expect("copy");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::ShowTasks);
+        assert_eq!(app.habits.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_day_puts_tasks_and_habits_in_the_order_of_the_clock() {
+        use super::habit_view::DayItem;
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("day-plan");
+        let today = app.clock.today.to_string();
+        let task = |line: usize, words: &str, due: &str| super::TaskRow {
+            note_id: "t".to_owned(),
+            note_title: "Tasks".to_owned(),
+            line,
+            done: false,
+            due: super::due::Due::of(due),
+            priority: None,
+            depth: 0,
+            parent: None,
+            kids: (0, 0),
+            text: format!("{words} {due}"),
+        };
+        app.tasks = vec![
+            task(0, "call", &format!("{today} 15:00")),
+            task(1, "email", &format!("{today} 09:00")),
+            task(2, "tidy", &today),
+            task(3, "later", "2099-01-01"),
+        ];
+        let habit = |name: &str, at: Option<u32>| super::habits::Habit {
+            name: name.to_owned(),
+            schedule: super::habits::Schedule::DAILY,
+            target: 1,
+            at,
+            id: String::new(),
+            line: 0,
+        };
+        app.habits = vec![
+            habit("stretch", Some(7 * 60 + 30)),
+            habit("read", Some(9 * 60)),
+            habit("water", None),
+        ];
+        let _ = app.update(Message::ShowTaskView(super::TaskView::Day));
+        let (timed, anytime) = app.day_items();
+        let name = |item: &DayItem<'_>| match item {
+            DayItem::Task(task) => task.text.split_whitespace().next().unwrap_or("").to_owned(),
+            DayItem::Habit(habit) => habit.name.clone(),
+        };
+        let order: Vec<String> = timed.iter().map(|(_, item)| name(item)).collect();
+        assert_eq!(
+            order,
+            ["stretch", "read", "email", "call"],
+            "a habit first at one minute"
+        );
+        let any: Vec<String> = anytime.iter().map(name).collect();
+        assert_eq!(
+            any,
+            ["tidy", "water"],
+            "a task with a day and no time, and a habit with none"
+        );
+        // The task for another day is not in it.
+        assert!(!order.iter().chain(&any).any(|each| each == "later"));
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn check_ins_of_habits_that_are_gone_are_offered_for_erasing_and_only_then_erased() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("habit-orphans");
+        // With no Habits note there is nothing to compare with, so nothing is called orphaned.
+        app.habit_log.insert(
+            "old".to_owned(),
+            std::iter::once(("2026-11-01".to_owned(), 1)).collect(),
+        );
+        assert!(app.orphan_checkins().is_empty());
+        let _ = app.update(Message::HabitDraft("read".to_owned()));
+        let _ = app.update(Message::HabitAdd);
+        settle(&mut app);
+        assert_eq!(app.orphan_checkins(), ["old"]);
+        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        drop(app.view());
+        let _ = app.update(Message::HabitEraseOrphans);
+        assert!(app.orphan_checkins().is_empty());
+        assert!(!app.habit_log.contains_key("old"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

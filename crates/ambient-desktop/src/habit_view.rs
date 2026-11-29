@@ -9,8 +9,8 @@ use iced::{Color, Element, Fill, Theme};
 
 use super::habits::{self, Day, Habit};
 use super::{
-    App, Message, Mini, field_style, ghost_label, ghost_style, hairline, ink_of, mini_button,
-    mini_handle, serif, vscroll,
+    App, Message, Mini, TaskRow, field_style, ghost_label, ghost_style, hairline, ink_of,
+    mini_button, mini_handle, serif, vscroll,
 };
 
 /// The look of a day's dot.
@@ -79,7 +79,26 @@ fn how_it_is_going(habit: &Habit, done: u32, asked: u32) -> String {
     }
 }
 
+/// One thing on the Day.
+pub(super) enum DayItem<'a> {
+    Task(&'a TaskRow),
+    Habit(&'a Habit),
+}
+
+/// `7:30 AM`, the way the person reads time, for a habit with a time of day.
+pub(super) fn when_label(habit: &Habit) -> Option<String> {
+    habit
+        .at
+        .map(|minutes| super::clock::clock_text(minutes / 60, minutes % 60))
+}
+
 impl App {
+    /// `38 of 56 this week` for a habit done several times a day, else nothing.
+    fn week_count_line(&self, habit: &Habit, counts: &habits::Counts) -> Option<String> {
+        let (done, goal) = habits::week_total(habit, counts, self.clock.today, self.week_monday);
+        (goal > 0).then(|| format!("{done} of {goal} this week"))
+    }
+
     pub(super) fn counts_of(&self, habit: &Habit) -> habits::Counts {
         self.habit_log
             .get(&habit.key())
@@ -117,56 +136,195 @@ impl App {
             return None;
         }
         let ink = self.ink();
-        let today = self.clock.today;
         let mut list = column![text("Habits").size(13).color(ink.muted)]
             .spacing(6)
             .width(Fill);
         for habit in due {
-            let counts = self.counts_of(habit);
-            let done = habits::done_on(habit, &counts, today);
-            let now = habits::count_on(&counts, today);
-            let state = if done { Day::Done } else { Day::Open };
-            let label = if habit.target > 1 && !done && now > 0 {
-                now.to_string()
-            } else {
-                String::new()
-            };
-            let (week_done, asked) = habits::last_week(habit, &counts, today, self.week_monday);
-            let mut small = how_it_is_going(habit, week_done, asked);
-            if habit.target > 1 {
-                small = format!("{now} of {} today · {small}", habit.target);
-            }
-            let words = if done { ink.muted } else { ink.text };
-            let face = column![
-                text(habit.name.clone()).size(16).color(words),
-                text(small).size(12).color(ink.muted),
-            ]
-            .spacing(2)
-            .width(Fill);
-            let check = dot(
-                state,
-                label,
-                28.0,
-                Message::HabitCheck {
-                    key: habit.key(),
-                    day: today.to_string(),
-                },
-            );
-            list = list.push(
-                column![
-                    container(
-                        row![check, face]
-                            .spacing(12)
-                            .align_y(iced::Alignment::Center)
-                            .width(Fill),
-                    )
-                    .padding([10.0, 6.0]),
-                    hairline(),
-                ]
-                .width(Fill),
-            );
+            list = list.push(self.habit_today_row(habit, true));
         }
         Some(list.into())
+    }
+
+    /// One habit asked for today: a round button, its name, and how it is going. `with_time`
+    /// puts its time of day in front of how it is going, which the day's timeline has no need of
+    /// because it shows the time beside the row.
+    pub(super) fn habit_today_row(&self, habit: &Habit, with_time: bool) -> Element<'_, Message> {
+        let ink = self.ink();
+        let today = self.clock.today;
+        let counts = self.counts_of(habit);
+        let done = habits::done_on(habit, &counts, today);
+        let now = habits::count_on(&counts, today);
+        let state = if done { Day::Done } else { Day::Open };
+        let label = if habit.target > 1 && !done && now > 0 {
+            now.to_string()
+        } else {
+            String::new()
+        };
+        let (week_done, asked) = habits::last_week(habit, &counts, today, self.week_monday);
+        let mut small = how_it_is_going(habit, week_done, asked);
+        if habit.target > 1 {
+            small = format!("{now} of {} today · {small}", habit.target);
+            if let Some(week) = self.week_count_line(habit, &counts) {
+                small = format!("{small} · {week}");
+            }
+        }
+        if with_time && let Some(when) = when_label(habit) {
+            small = format!("{when} · {small}");
+        }
+        let words = if done { ink.muted } else { ink.text };
+        let face = column![
+            text(habit.name.clone()).size(16).color(words),
+            text(small).size(12).color(ink.muted),
+        ]
+        .spacing(2)
+        .width(Fill);
+        let check = dot(
+            state,
+            label,
+            28.0,
+            Message::HabitCheck {
+                key: habit.key(),
+                day: today.to_string(),
+            },
+        );
+        column![
+            container(
+                row![check, face]
+                    .spacing(12)
+                    .align_y(iced::Alignment::Center)
+                    .width(Fill),
+            )
+            .padding([10.0, 6.0]),
+            hairline(),
+        ]
+        .width(Fill)
+        .into()
+    }
+
+    /// What the Day holds: what has a time of day, earliest first and a habit before a task at
+    /// the same minute, and what has none. A task is in it when it is open and its day is today,
+    /// and a habit when it is asked for today.
+    pub(super) fn day_items(&self) -> (Vec<(u32, DayItem<'_>)>, Vec<DayItem<'_>>) {
+        let today = self.clock.today;
+        let mut timed: Vec<(u32, DayItem<'_>)> = Vec::new();
+        let mut anytime: Vec<DayItem<'_>> = Vec::new();
+        for task in self
+            .open_tasks()
+            .into_iter()
+            .filter(|task| task.due.is_some_and(|due| due.date == today))
+        {
+            match task
+                .due
+                .and_then(|due| due.time)
+                .map(|time| time.hour * 60 + time.minute)
+            {
+                Some(minutes) => timed.push((minutes, DayItem::Task(task))),
+                None => anytime.push(DayItem::Task(task)),
+            }
+        }
+        for habit in self.habits_due_today() {
+            match habit.at {
+                Some(minutes) => timed.push((minutes, DayItem::Habit(habit))),
+                None => anytime.push(DayItem::Habit(habit)),
+            }
+        }
+        // Stable, so a habit and a task at one minute keep the order tasks then habits was built in.
+        timed.sort_by_key(|(minutes, item)| (*minutes, matches!(item, DayItem::Task(_))));
+        (timed, anytime)
+    }
+
+    /// The Day: what today holds in the order of the clock. What has a time is first, with a line
+    /// where the time is now, and what has none is under it. Tasks and habits are the same rows
+    /// as everywhere, so a check here is a check there.
+    pub(super) fn day_list<'a>(&'a self) -> Element<'a, Message> {
+        let ink = self.ink();
+        let today = self.clock.today;
+        let now = self.clock.minutes;
+        let (timed, anytime) = self.day_items();
+        let mut list = column![].spacing(6).width(Fill);
+        if self.compact() {
+            list = list.push(text("Day").font(serif()).size(32));
+        }
+        let overdue = self
+            .open_tasks()
+            .into_iter()
+            .filter(|task| {
+                task.due.is_some_and(|due| {
+                    due.state(today, now) == super::due::State::Late && due.date != today
+                })
+            })
+            .count();
+        let said = if timed.is_empty() && anytime.is_empty() {
+            "Nothing planned for today.".to_owned()
+        } else {
+            format!(
+                "{} planned · {} at a time of day",
+                timed.len() + anytime.len(),
+                timed.len()
+            )
+        };
+        list = list.push(text(said).size(14).color(ink.muted));
+        if overdue > 0 {
+            list = list.push(super::ghost_label_owned(
+                format!(
+                    "{overdue} overdue from before today. Look at {}",
+                    if overdue == 1 { "it" } else { "them" }
+                ),
+                Message::ShowTaskView(super::TaskView::Overdue),
+            ));
+        }
+        let gutter = |words: String, color: Color| {
+            container(text(words).size(12).color(color))
+                .width(72)
+                .padding([12.0, 0.0])
+        };
+        let show = |item: &DayItem<'a>| -> Element<'a, Message> {
+            match item {
+                DayItem::Task(task) => self.task_row(task, 0),
+                DayItem::Habit(habit) => self.habit_today_row(habit, false),
+            }
+        };
+        let mut marked_now = false;
+        let now_line = || {
+            row![
+                gutter(super::clock::clock_text(now / 60, now % 60), ink.accent),
+                container(space().height(1))
+                    .width(Fill)
+                    .height(1)
+                    .style(move |_theme: &Theme| iced::widget::container::Style {
+                        background: Some(iced::Background::Color(ink.accent)),
+                        ..Default::default()
+                    }),
+            ]
+            .align_y(iced::Alignment::Center)
+        };
+        for (minutes, item) in &timed {
+            if !marked_now && *minutes >= now {
+                list = list.push(now_line());
+                marked_now = true;
+            }
+            let past = *minutes < now;
+            list = list.push(
+                row![
+                    gutter(
+                        super::clock::clock_text(minutes / 60, minutes % 60),
+                        if past { ink.muted } else { ink.text },
+                    ),
+                    container(show(item)).width(Fill),
+                ]
+                .align_y(iced::Alignment::Start),
+            );
+        }
+        if !marked_now && !timed.is_empty() {
+            list = list.push(now_line());
+        }
+        if !anytime.is_empty() {
+            list = list.push(text("Any time today").size(13).color(ink.muted));
+            for item in &anytime {
+                list = list.push(show(item));
+            }
+        }
+        list.into()
     }
 
     /// The page of habits: one to add, and each with its week.
@@ -212,6 +370,26 @@ impl App {
         for habit in &self.habits {
             list = list.push(self.habit_card(habit));
         }
+        let orphans = self.orphan_checkins();
+        if !orphans.is_empty() {
+            let days: usize = orphans
+                .iter()
+                .filter_map(|key| self.habit_log.get(key))
+                .map(std::collections::BTreeMap::len)
+                .sum();
+            list = list.push(
+                column![
+                    text(format!(
+                        "{days} {} on this computer belong to habits that are no longer in the note.",
+                        if days == 1 { "check-in" } else { "check-ins" }
+                    ))
+                    .size(12)
+                    .color(ink.muted),
+                    ghost_label("Erase them", Message::HabitEraseOrphans),
+                ]
+                .spacing(4),
+            );
+        }
         page.push(vscroll(list).height(Fill).width(Fill)).into()
     }
 
@@ -222,12 +400,16 @@ impl App {
         if typed.is_empty() {
             return container(text("").size(12)).into();
         }
-        let (name, schedule, target) = habits::parse_phrase(typed);
-        let mut said = format!("“{name}” · {}", schedule.label());
-        if target > 1 {
+        let read = habits::parse_typed(typed);
+        let mut said = format!("“{}” · {}", read.name, read.schedule.label());
+        if read.target > 1 {
             said.push_str(" · ");
-            said.push_str(&target.to_string());
+            said.push_str(&read.target.to_string());
             said.push_str(" times a day");
+        }
+        if let Some(minutes) = read.at {
+            said.push_str(" · at ");
+            said.push_str(&super::clock::clock_text(minutes / 60, minutes % 60));
         }
         container(text(said).size(12).color(ink.accent)).into()
     }
@@ -241,6 +423,12 @@ impl App {
         let (done, asked) = habits::last_week(habit, &counts, today, self.week_monday);
         let (run, _) = habits::streaks(habit, &counts, today, self.week_monday);
         let mut going = how_it_is_going(habit, done, asked);
+        if let Some(week) = self.week_count_line(habit, &counts) {
+            if !going.is_empty() {
+                going.push_str(" · ");
+            }
+            going.push_str(&week);
+        }
         if run >= 2 {
             if !going.is_empty() {
                 going.push_str(" · ");
@@ -271,7 +459,12 @@ impl App {
             button(
                 column![
                     text(habit.name.clone()).size(16),
-                    text(habit.schedule.label()).size(12).color(ink.muted),
+                    text(match when_label(habit) {
+                        Some(when) => format!("{} · {when}", habit.schedule.label()),
+                        None => habit.schedule.label(),
+                    })
+                    .size(12)
+                    .color(ink.muted),
                 ]
                 .spacing(2),
             )
@@ -291,6 +484,25 @@ impl App {
         column![container(card).padding([12.0, 6.0]), hairline()]
             .width(Fill)
             .into()
+    }
+
+    /// Asking before a habit and its check-ins are erased.
+    fn remove_question(habit: &Habit, days: usize) -> Element<'static, Message> {
+        column![
+            text(format!(
+                "Remove “{}”? Its {days} {} are erased with it. This cannot be undone.",
+                habit.name,
+                if days == 1 { "check-in" } else { "check-ins" }
+            ))
+            .size(13),
+            row![
+                super::danger_label("Remove and erase", Message::HabitRemove(habit.key())),
+                ghost_label("Keep it", Message::HabitKeep),
+            ]
+            .spacing(8),
+        ]
+        .spacing(8)
+        .into()
     }
 
     /// A month of a habit, a dot for each day to press, and what is kept of it.
@@ -375,12 +587,15 @@ impl App {
                 mini_button(
                     mini_handle(Mini::Trash, self.is_dark()),
                     "Remove this habit",
-                    Message::HabitRemove(habit.key()),
+                    Message::HabitAskRemove(habit.key()),
                 ),
             ]
             .spacing(8)
             .align_y(iced::Alignment::Center),
         );
+        if self.habit_confirm.as_deref() == Some(habit.key().as_str()) {
+            grid = grid.push(Self::remove_question(habit, counts.len()));
+        }
         container(grid).padding([6.0, 0.0]).width(Fill).into()
     }
 

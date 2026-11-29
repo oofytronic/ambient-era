@@ -113,10 +113,11 @@ No layout here has been seen in a real window. The width checks measure the layo
 ## Habits
 
 - **Check-ins are on this computer only.** The habits are in the Habits note and sync. The check-ins do not, so a second computer shows the habits with an empty history. Making them sync is a decision for an ADR before any code: a check-in is "done on this day", which two computers must merge as a union. Notes merge by keeping both versions, which is the wrong rule for it.
-- **A habit is keyed by its name.** Renaming it in the note starts a new history. The old one stays in the file.
-- **No reminders and no timeline.** A habit with a time of day is not announced, and there is no day view of habits and tasks together. Both need the system's notifications or a bigger piece of design.
-- **A habit with a count asks for it in one day.** There is no "per week" total for counts.
-- **Removing a habit keeps its check-ins,** so adding it again brings them back. There is no way yet to erase them from the window.
+- **A habit is known by an id** the program writes on its line, so renaming keeps its history. The id is written the first time the Habits view is opened or a habit is checked. Until then, and for a line pasted in by hand, it is known by its name. Two computers that each give an id to the same hand-written line will give it two ids, since check-ins do not sync anyway.
+- **Reminders are not built.** A habit with a time of day is placed on the Day, and nothing announces it. That needs the system's notifications.
+- **Removing a habit erases its check-ins,** after asking. A line deleted from the note by hand keeps them, since undoing brings the id back, and the Habits view offers to erase the ones that belong to no habit.
+- **A weekly total is shown only for a habit done several times a day.** A habit with a total for the week and no daily count, such as `100 pages a week`, has no syntax.
+- **The Day shows today only.** There is no tomorrow or week timeline, no length of time for a task or a habit, and no way to drag an item to another time.
 
 ## Export and print
 

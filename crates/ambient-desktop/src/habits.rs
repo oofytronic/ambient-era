@@ -2,9 +2,12 @@
 //!
 //! A habit is a line in a note called Habits, in the words a person could type:
 //! `- Meditate habit:daily`, `- Run habit:3/week`, `- Stretch habit:mon,wed,fri`,
-//! `- Water habit:daily*8`. The `habit:` word is the last on the line. A line without it is
-//! just words, so the note can hold anything else too. The check-ins are not in the note. They
-//! are kept on this computer, by the habit's name and the day.
+//! `- Water habit:daily*8`. After the `habit:` word may come a time of day, `at:07:30`, and an
+//! `id:` the program wrote, which is what the habit is known by: renaming the habit in the note
+//! keeps its history. A line without `habit:` is just words, so the note can hold anything else
+//! too. The check-ins are not in the note. They are kept on this computer, by the habit's id and
+//! the day. A line with no id, written by hand or by an older version, is known by its name until
+//! the program gives it one.
 //!
 //! Nothing here reads a clock or a file. The caller says what today is, and gives the check-ins.
 //! It is built to be kind: how a habit is going is said as "5 of the last 7", a missed day does
@@ -111,14 +114,23 @@ pub(crate) struct Habit {
     pub schedule: Schedule,
     /// How many times in a day counts as done: 1, or more for a count such as eight glasses.
     pub target: u32,
+    /// A time of day it is meant for, in minutes after midnight. Nothing announces it. It places
+    /// the habit on the day's timeline.
+    pub at: Option<u32>,
+    /// What the habit is known by, or empty for a line that has not been given one yet.
+    pub id: String,
     /// The line in the note.
     pub line: usize,
 }
 
 impl Habit {
-    /// What its check-ins are kept under.
+    /// What its check-ins are kept under: its id, or its name until it has one.
     pub(crate) fn key(&self) -> String {
-        key_of(&self.name)
+        if self.id.is_empty() {
+            key_of(&self.name)
+        } else {
+            self.id.clone()
+        }
     }
 
     /// The line as it is written in the note.
@@ -128,8 +140,65 @@ impl Habit {
             token.push('*');
             token.push_str(&self.target.to_string());
         }
+        if let Some(minutes) = self.at {
+            use std::fmt::Write as _;
+            let _ = write!(token, " at:{:02}:{:02}", minutes / 60, minutes % 60);
+        }
+        if !self.id.is_empty() {
+            token.push_str(" id:");
+            token.push_str(&self.id);
+        }
         format!("- {} {token}", self.name)
     }
+}
+
+/// An id as written in a note: lowercase letters and digits, four to sixteen of them. Anything
+/// else is not one.
+fn clean_id(text: &str) -> Option<String> {
+    let fine = (4..=16).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte.is_ascii_lowercase());
+    fine.then(|| text.to_owned())
+}
+
+/// `07:30`, `7:30`, `19:00`: a time on the 24 hour clock, in minutes after midnight.
+fn clock_token(text: &str) -> Option<u32> {
+    let (hour, minute) = text.split_once(':')?;
+    let digits = |part: &str, most: usize| {
+        (!part.is_empty() && part.len() <= most && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let (hour, minute) = (digits(hour, 2)?, digits(minute, 2)?);
+    (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+}
+
+/// A time as a person types it after `at`: `7:30`, `19:00`, `7am`, `7:30pm`. A bare `7` could be
+/// morning or evening, so it is not a time.
+fn typed_time(text: &str) -> Option<u32> {
+    let lower = text.trim_matches([',', '.']).to_lowercase();
+    let (body, pm) = match (lower.strip_suffix("am"), lower.strip_suffix("pm")) {
+        (Some(body), _) => (body, Some(false)),
+        (_, Some(body)) => (body, Some(true)),
+        _ => (lower.as_str(), None),
+    };
+    let Some(pm) = pm else {
+        return clock_token(body);
+    };
+    let (hour, minute) = body.split_once(':').unwrap_or((body, "0"));
+    let hour: u32 = hour.parse().ok().filter(|_| body.len() <= 5)?;
+    let minute: u32 = minute.parse().ok()?;
+    if !(1..=12).contains(&hour) || minute >= 60 {
+        return None;
+    }
+    let hour = match (hour, pm) {
+        (12, false) => 0,
+        (12, true) => 12,
+        (hour, true) => hour + 12,
+        (hour, false) => hour,
+    };
+    Some(hour * 60 + minute)
 }
 
 /// A habit's name as a key: capitals and extra space do not tell two apart.
@@ -147,13 +216,25 @@ fn parse_line(line: &str, at: usize) -> Option<Habit> {
         .strip_prefix("- ")
         .or_else(|| rest.strip_prefix("* "))?
         .trim();
-    let (name, token) = rest.rsplit_once(char::is_whitespace)?;
-    let token = token.strip_prefix("habit:")?;
+    let mut tokens: Vec<&str> = rest.split_whitespace().collect();
+    // What the program writes after the `habit:` word, in either order.
+    let (mut id, mut when) = (String::new(), None);
+    while let Some(last) = tokens.last().copied() {
+        if let Some(found) = last.strip_prefix("id:") {
+            id = clean_id(found).unwrap_or_default();
+        } else if let Some(found) = last.strip_prefix("at:") {
+            when = Some(clock_token(found)?);
+        } else {
+            break;
+        }
+        tokens.pop();
+    }
+    let token = tokens.pop()?.strip_prefix("habit:")?;
     let (schedule, target) = match token.split_once('*') {
         Some((schedule, target)) => (schedule, target.parse::<u32>().ok()?),
         None => (token, 1),
     };
-    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = tokens.join(" ");
     if name.is_empty() || !(1..=99).contains(&target) {
         return None;
     }
@@ -161,21 +242,79 @@ fn parse_line(line: &str, at: usize) -> Option<Habit> {
         name,
         schedule: Schedule::from_token(schedule)?,
         target,
+        at: when,
+        id,
         line: at,
     })
 }
 
-/// Every habit in a note, in the order written. A name that is written twice is one habit.
+/// Every habit in a note, in the order written. A line whose id is already on an earlier line is
+/// the same habit, a copy, and is left out. A line with no id is left out when an earlier one has
+/// its name, so a habit written twice by hand is one.
 pub(crate) fn parse_note(body: &str) -> Vec<Habit> {
     let mut found: Vec<Habit> = Vec::new();
     for (at, line) in body.split('\n').enumerate() {
-        if let Some(habit) = parse_line(line, at)
-            && !found.iter().any(|have| have.key() == habit.key())
-        {
+        let Some(habit) = parse_line(line, at) else {
+            continue;
+        };
+        let twin = found.iter().any(|have| {
+            if habit.id.is_empty() {
+                key_of(&have.name) == key_of(&habit.name)
+            } else {
+                have.id == habit.id
+            }
+        });
+        if !twin {
             found.push(habit);
         }
     }
     found
+}
+
+/// What was typed to add a habit: its words, and what was read from them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Typed {
+    pub name: String,
+    pub schedule: Schedule,
+    pub target: u32,
+    pub at: Option<u32>,
+}
+
+/// A typed phrase read for a schedule, a count, and a time of day: `read at 7:30am every
+/// weekday`, `water 8 times a day`. The words left are the name.
+pub(crate) fn parse_typed(text: &str) -> Typed {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let found = tokens.windows(2).position(|pair| {
+        pair.first()
+            .is_some_and(|word| word.eq_ignore_ascii_case("at"))
+            && pair.get(1).and_then(|word| typed_time(word)).is_some()
+    });
+    let (rest, at) = match found {
+        Some(index) => {
+            let at = tokens.get(index + 1).and_then(|word| typed_time(word));
+            let rest: Vec<&str> = tokens
+                .iter()
+                .enumerate()
+                .filter(|(place, _)| *place != index && *place != index + 1)
+                .map(|(_, word)| *word)
+                .collect();
+            (rest.join(" "), at)
+        }
+        None => (tokens.join(" "), None),
+    };
+    // A phrase that was only a time has no name left, so it is read whole.
+    let (basis, at) = if rest.trim().is_empty() {
+        (text.to_owned(), None)
+    } else {
+        (rest, at)
+    };
+    let (name, schedule, target) = parse_phrase(&basis);
+    Typed {
+        name,
+        schedule,
+        target,
+        at,
+    }
 }
 
 /// A typed phrase, read for a schedule: `run 3 times a week`, `read every weekday`,
@@ -381,6 +520,31 @@ pub(crate) fn week_done(habit: &Habit, counts: &Counts, day: Date, monday_first:
         }
     }
     done
+}
+
+/// For a habit done several times a day: how many times in the week `day` is in, and how many
+/// that week asks for. `(0, 0)` for a habit done once a day, which the dots already show.
+pub(crate) fn week_total(
+    habit: &Habit,
+    counts: &Counts,
+    day: Date,
+    monday_first: bool,
+) -> (u32, u32) {
+    if habit.target <= 1 {
+        return (0, 0);
+    }
+    let start = week_start(day, monday_first);
+    let mut done = 0;
+    for step in 0..7 {
+        if let Some(each) = start.plus_days(step) {
+            done += count_on(counts, each).min(habit.target);
+        }
+    }
+    let days = match habit.schedule {
+        Schedule::Days(mask) => mask.count_ones(),
+        Schedule::PerWeek(goal) => goal,
+    };
+    (done, days * habit.target)
 }
 
 /// Whether the day is one it is asked for. A habit of some days a week is asked for on any day
@@ -596,7 +760,8 @@ pub(crate) fn next_count(habit: &Habit, now: u32) -> u32 {
 mod tests {
     use super::{
         Counts, Day, Habit, Schedule, count_on, day_state, done_on, due_today, key_of, last_week,
-        next_count, parse_note, parse_phrase, recent_days, streaks, week_start,
+        next_count, parse_note, parse_phrase, parse_typed, recent_days, streaks, week_start,
+        week_total,
     };
     use crate::dates::Date;
 
@@ -614,6 +779,8 @@ mod tests {
             name: "Run".to_owned(),
             schedule,
             target,
+            at: None,
+            id: String::new(),
             line: 0,
         }
     }
@@ -875,5 +1042,75 @@ mod tests {
             (0, 1),
             "the week of the 9th had none"
         );
+    }
+
+    #[test]
+    fn an_id_and_a_time_of_day_are_on_the_line_and_read_back() {
+        let body = "- Meditate habit:daily at:07:30 id:a1b2c3d4\n- Run habit:3/week id:zz99xx11\n- Water habit:daily*8 id:abcd1234 at:9:05\n- Bad habit:daily at:25:00\n- Odd habit:daily id:Bad!\n";
+        let found = parse_note(body);
+        assert_eq!(found.len(), 4, "a time that is not a time is not a habit");
+        assert_eq!(found[0].at, Some(7 * 60 + 30));
+        assert_eq!(found[0].id, "a1b2c3d4");
+        assert_eq!(found[0].key(), "a1b2c3d4", "known by its id");
+        assert_eq!(found[2].at, Some(9 * 60 + 5), "either order");
+        assert_eq!(found[3].id, "", "a bad id is no id");
+        assert_eq!(found[3].key(), "odd", "and it is known by its name");
+        for habit in &found {
+            let again = parse_note(&habit.write());
+            assert_eq!(again.len(), 1, "{}", habit.write());
+            assert_eq!((again[0].at, &again[0].id), (habit.at, &habit.id));
+        }
+        // A habit with the same id on a later line is a copy, and one with no id is a twin of
+        // an earlier line with its name.
+        let copies = parse_note(
+            "- A habit:daily id:aaaa1111\n- B habit:daily id:aaaa1111\n- a habit:daily\n",
+        );
+        assert_eq!(copies.len(), 1);
+    }
+
+    #[test]
+    fn a_time_typed_after_at_is_read_and_a_bare_hour_is_not_a_time() {
+        let read = |text: &str| parse_typed(text);
+        assert_eq!(read("read at 7:30am every weekday").at, Some(450));
+        assert_eq!(read("read at 7:30am every weekday").name, "read");
+        assert_eq!(read("read at 7pm").at, Some(19 * 60));
+        assert_eq!(read("read at 12am").at, Some(0));
+        assert_eq!(read("read at 12pm").at, Some(12 * 60));
+        assert_eq!(read("read at 19:00").at, Some(19 * 60));
+        assert_eq!(read("read at 7").at, None, "7 could be either");
+        assert_eq!(read("read at 7").name, "read at 7");
+        assert_eq!(read("read at 13pm").at, None);
+        assert_eq!(read("look at 9:61").at, None);
+        // A phrase that is only a time is still a name, and no schedule is every day.
+        assert_eq!(read("at 7am").name, "at 7am");
+        let water = read("water 8 times a day at 9am");
+        assert_eq!(
+            (water.name.as_str(), water.target, water.at),
+            ("water", 8, Some(540))
+        );
+        assert_eq!(read("run").schedule, Schedule::DAILY);
+    }
+
+    #[test]
+    fn a_count_habit_says_how_many_in_the_week_and_how_many_the_week_asks_for() {
+        // Friday 2026-11-20, a week from Sunday the 15th.
+        let water = habit(Schedule::DAILY, 8);
+        let mut counts = Counts::new();
+        counts.insert("2026-11-16".to_owned(), 8);
+        counts.insert("2026-11-17".to_owned(), 5);
+        counts.insert("2026-11-20".to_owned(), 12);
+        // 8 + 5 + 12 capped at the day's 8 = 21 of 7 days of 8.
+        assert_eq!(week_total(&water, &counts, today(), false), (21, 56));
+        let some = habit(Schedule::PerWeek(3), 4);
+        assert_eq!(week_total(&some, &counts, today(), false).1, 12);
+        let weekdays = habit(Schedule::Days(0b011_1110), 2);
+        assert_eq!(week_total(&weekdays, &counts, today(), false).1, 10);
+        // Once a day is the dots' job.
+        assert_eq!(
+            week_total(&habit(Schedule::DAILY, 1), &counts, today(), false),
+            (0, 0)
+        );
+        // Last week's days are not this week's.
+        assert_eq!(week_total(&water, &counts, day(2026, 11, 10), false).0, 0);
     }
 }

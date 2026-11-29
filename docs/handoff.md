@@ -45,6 +45,8 @@ The owner kept building features on `test`, with a request list and a reply for 
 
 The desktop crate had 284 tests at the end of this stretch, and nothing has been seen in a window.
 
+- **Habits (2026-12-07).** Ids on the line, `at:` times, weekly totals for counts, a confirmed remove that erases check-ins, an erase for orphaned ones, and the Day view (`TaskView::Day`). The check-ins are still a local file.
+
 Things the owner has said, so they are not asked again: the web version is wanted after the Linux window and the Mac app. Tasks should grow to be very feature-heavy, with advanced task management. Import from other apps waits for the work on moving people over. Items 24 to 26 (spelling, accessibility, transitions) are the next ones, and the owner revises the plan before they start.
 
 The gates here are `cargo` commands, since `just`, `cargo-nextest`, and `cargo-deny` were not installed. The desktop crate had 261 tests at the end of this stretch. Nothing has been seen in a window.

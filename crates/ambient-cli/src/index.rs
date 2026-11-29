@@ -28,10 +28,6 @@ struct Held {
     next_row: i64,
 }
 
-/// Times the whole index was written from scratch, which a test counts.
-#[cfg(test)]
-static FULL_REBUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 fn held() -> &'static Mutex<Option<Held>> {
     static HELD: OnceLock<Mutex<Option<Held>>> = OnceLock::new();
     HELD.get_or_init(|| Mutex::new(None))
@@ -181,8 +177,6 @@ fn rebuild(
     conn: &Connection,
     rows: &[(String, String, String)],
 ) -> Result<(HashMap<String, Entry>, i64), CliError> {
-    #[cfg(test)]
-    FULL_REBUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     conn.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(id UNINDEXED, title, body, tokenize = 'unicode61');",
     )
@@ -292,54 +286,72 @@ fn fts_query(raw: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::Ordering;
-
-    use super::{FULL_REBUILDS, match_ids};
+    use super::{Held, open_db, query_ids, rebuild, sync_rows};
 
     fn row(id: &str, title: &str, body: &str) -> (String, String, String) {
         (id.to_owned(), title.to_owned(), body.to_owned())
     }
 
+    fn ids(open: &Held, word: &str) -> Vec<String> {
+        let mut found = query_ids(&open.conn, word).expect("search");
+        found.sort();
+        found
+    }
+
+    /// Its own database, so no other test's search can take the index from under it.
     #[test]
     fn a_change_to_the_notes_updates_only_the_notes_that_changed() {
         let dir = std::env::temp_dir().join(format!("ambient-index-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
-        let key = [7_u8; 32];
-        let found = |rows: &[(String, String, String)], stamp: u64, query: &str| {
-            let mut ids = match_ids(&dir, &key, rows, query, stamp).expect("search");
-            ids.sort();
-            ids
-        };
-        let before = FULL_REBUILDS.load(Ordering::Relaxed);
+        let path = dir.join("search.db");
+        let conn = open_db(&path, &[7_u8; 32]).expect("open");
         let mut rows = vec![
             row("a", "Apple", "red fruit"),
             row("b", "Bravo", "green leaf"),
             row("c", "Charlie", "red car"),
         ];
-        assert_eq!(found(&rows, 1, "red"), ["a", "c"]);
-        let built = FULL_REBUILDS.load(Ordering::Relaxed);
-        assert_eq!(built, before + 1, "the first search writes the index");
+        let (entries, next_row) = rebuild(&conn, &rows).expect("rebuild");
+        let mut open = Held {
+            path,
+            stamp: 1,
+            conn,
+            entries,
+            next_row,
+        };
+        assert_eq!(ids(&open, "red"), ["a", "c"]);
+        let (row_a, row_b, row_c) = (
+            open.entries["a"].row,
+            open.entries["b"].row,
+            open.entries["c"].row,
+        );
 
-        // One note changes, one goes, one arrives: all seen, and no second full write.
+        // One note changes, one goes, one arrives.
         rows[1] = row("b", "Bravo", "red leaf now");
         rows.remove(0);
         rows.push(row("d", "Delta", "blue and red"));
-        assert_eq!(found(&rows, 2, "red"), ["b", "c", "d"]);
-        assert_eq!(found(&rows, 2, "fruit"), Vec::<String>::new());
-        assert_eq!(found(&rows, 2, "green"), Vec::<String>::new());
-        assert_eq!(
-            FULL_REBUILDS.load(Ordering::Relaxed),
-            built,
-            "only the rows that differ"
+        sync_rows(&mut open, &rows).expect("sync");
+        assert_eq!(ids(&open, "red"), ["b", "c", "d"]);
+        assert!(ids(&open, "fruit").is_empty(), "a is gone");
+        assert!(ids(&open, "green").is_empty(), "b's old words are gone");
+        // The note that did not change was not written again: it has the row it had.
+        assert_eq!(open.entries["c"].row, row_c);
+        assert!(
+            open.entries["b"].row > row_c,
+            "the changed one was written anew"
         );
+        assert!(open.entries["d"].row > open.entries["b"].row);
+        assert!(!open.entries.contains_key("a"));
+        let _ = (row_a, row_b);
 
-        // A new stamp with the same text changes nothing, and a changed note can change back.
-        assert_eq!(found(&rows, 3, "red"), ["b", "c", "d"]);
+        // The same text again changes nothing at all, and a note can change back.
+        let before = open.next_row;
+        sync_rows(&mut open, &rows).expect("sync");
+        assert_eq!(open.next_row, before, "nothing was written");
         rows[0] = row("b", "Bravo", "green leaf");
-        assert_eq!(found(&rows, 4, "red"), ["c", "d"]);
-        assert_eq!(found(&rows, 4, "green"), ["b"]);
-        assert_eq!(FULL_REBUILDS.load(Ordering::Relaxed), built);
+        sync_rows(&mut open, &rows).expect("sync");
+        assert_eq!(ids(&open, "red"), ["c", "d"]);
+        assert_eq!(ids(&open, "green"), ["b"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

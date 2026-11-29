@@ -234,12 +234,16 @@ fn draw_tasks_and_habits(app: &mut App, screen: &mut Headless, size: Size) {
             name: "Meditate".to_owned(),
             schedule: super::habits::Schedule::DAILY,
             target: 1,
+            at: None,
+            id: String::new(),
             line: 0,
         },
         super::habits::Habit {
             name: "Water".to_owned(),
             schedule: super::habits::Schedule::PerWeek(3),
             target: 8,
+            at: None,
+            id: String::new(),
             line: 1,
         },
     ];
@@ -826,9 +830,13 @@ fn busy_habits(app: &mut App) {
         name: "Meditate for a good while every day".to_owned(),
         schedule: super::habits::Schedule::DAILY,
         target: 1,
+        at: None,
+        id: String::new(),
         line: 0,
     }];
     app.habit_open = Some("meditate for a good while every day".to_owned());
+    // Asking about removing it, which is a line of words in the right panel.
+    app.habit_confirm = app.habit_open.clone();
     let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
     let _ = app.update(Message::ShowTasks);
 }
@@ -863,6 +871,38 @@ fn busy_settings(app: &mut App) {
     let _ = app.update(Message::ShowSettings);
 }
 
+fn busy_day(app: &mut App) {
+    app.show_context = true;
+    let today = app.clock.today.to_string();
+    let task = |line: usize, due: &str| super::TaskRow {
+        note_id: "t".to_owned(),
+        note_title: "Tasks".to_owned(),
+        line,
+        done: false,
+        due: super::due::Due::of(due),
+        priority: None,
+        depth: 0,
+        parent: None,
+        kids: (0, 0),
+        text: format!("a task with a long name that goes on {due}"),
+    };
+    app.tasks = vec![
+        task(0, &format!("{today} 09:00")),
+        task(1, &format!("{today} 17:45")),
+        task(2, &today),
+    ];
+    app.habits = vec![super::habits::Habit {
+        name: "Meditate for a good while every day".to_owned(),
+        schedule: super::habits::Schedule::DAILY,
+        target: 8,
+        at: Some(7 * 60 + 30),
+        id: String::new(),
+        line: 0,
+    }];
+    let _ = app.update(Message::ShowTaskView(super::TaskView::Day));
+    let _ = app.update(Message::ShowTasks);
+}
+
 fn busy_spelling(app: &mut App) {
     app.my_words = (0..150)
         .map(|n| format!("wordnumber{}", "x".repeat(n % 40 + 3)))
@@ -894,6 +934,7 @@ fn busy_states() -> Vec<Busy> {
             "settings with the backup choices and a notice",
             Box::new(busy_settings),
         ),
+        ("the day with tasks and a habit by time", Box::new(busy_day)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
     ]
@@ -924,6 +965,7 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.task_search = false;
             app.backup_problem.clear();
             app.habit_open = None;
+            app.habit_confirm = None;
             app.task_pick = None;
             let _ = app.update(Message::ShowNotes);
         }
