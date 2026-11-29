@@ -291,6 +291,18 @@ pub(super) fn load_words(dir: &Path) -> Vec<String> {
         .collect()
 }
 
+/// A word as the dictionary keeps it: lowercase, letters and apostrophes, three or more. `None`
+/// for anything else, such as a word with a digit, a space, or an accent (those are never checked).
+pub(super) fn clean_word(typed: &str) -> Option<String> {
+    let word = typed.trim().trim_matches('\'').to_ascii_lowercase();
+    (word.len() >= 3
+        && typed.trim().is_ascii()
+        && word
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'\''))
+    .then_some(word)
+}
+
 pub(super) fn store_words(dir: &Path, words: &[String]) -> Result<(), String> {
     let mut text = String::new();
     for word in words {

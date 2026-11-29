@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — the personal words can be reviewed
+
+Settings has a Spelling card that lists the words added to the dictionary, with search, add, and remove. Words with accents were already never judged, so they are not underlined and need no entry. Other languages are not done: they would be word lists, with no word endings handled, and are left until a language is asked for.
+
 ## 2026-12-06 — the graph uses the room
 
 A group opened alone is drawn as large as the page allows, where it was held to 1.3 times and looked small. The groups are packed for the shape of the window, and dots and names grow a little when the picture is large, with names shown whenever the dots are far enough apart.

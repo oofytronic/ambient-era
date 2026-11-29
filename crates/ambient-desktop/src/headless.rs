@@ -863,6 +863,14 @@ fn busy_settings(app: &mut App) {
     let _ = app.update(Message::ShowSettings);
 }
 
+fn busy_spelling(app: &mut App) {
+    app.my_words = (0..150)
+        .map(|n| format!("wordnumber{}", "x".repeat(n % 40 + 3)))
+        .collect();
+    app.words_find = "word".to_owned();
+    let _ = app.update(Message::ShowSettings);
+}
+
 fn busy_welcome(app: &mut App) {
     app.backup_plan = super::backups::Plan::RECOMMENDED;
     app.welcome = Some(super::WelcomeStep::Backup);
@@ -886,6 +894,7 @@ fn busy_states() -> Vec<Busy> {
             "settings with the backup choices and a notice",
             Box::new(busy_settings),
         ),
+        ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
     ]
 }

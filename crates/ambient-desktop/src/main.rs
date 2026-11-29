@@ -185,6 +185,9 @@ struct App {
     card_lines: BTreeMap<String, String>,
     /// Words this person added to the spellchecker. Kept on this computer, in `dictionary`.
     my_words: BTreeSet<String>,
+    /// The search box and the add box over the personal words in Settings.
+    words_find: String,
+    words_new: String,
     /// Where backups go, as typed. Empty until the person chooses, and then the default is used.
     backup_to: String,
     /// When the last backup finished, in unix milliseconds, or zero.
@@ -644,6 +647,10 @@ enum Message {
     },
     /// Enter in the title: start writing.
     TitleSubmit,
+    WordsFind(String),
+    WordsNew(String),
+    WordsAdd,
+    WordRemove(String),
     /// Ctrl or Cmd + Shift + D: tell the spellchecker the word at the caret is fine.
     AddWord,
     /// Enter in a field that has nothing to submit. It exists so the key is taken by the field and
@@ -1305,6 +1312,8 @@ impl App {
             people: BTreeMap::new(),
             card_lines: BTreeMap::new(),
             my_words: BTreeSet::new(),
+            words_find: String::new(),
+            words_new: String::new(),
             backup_to: String::new(),
             backup_at: 0,
             backup_busy: false,
@@ -2368,6 +2377,22 @@ impl App {
                 Task::none()
             }
             Message::FinishOnboarding => self.finish_onboarding(),
+            Message::WordsFind(text) => {
+                self.words_find = text;
+                Task::none()
+            }
+            Message::WordsNew(text) => {
+                self.words_new = text;
+                Task::none()
+            }
+            Message::WordsAdd => {
+                self.add_typed_word();
+                Task::none()
+            }
+            Message::WordRemove(word) => {
+                self.remove_word(&word);
+                Task::none()
+            }
             Message::SettingsJump(section) => iced::advanced::widget::operate::<f32>(SectionTop {
                 scroller: iced::widget::Id::new("settings-scroll"),
                 target: iced::widget::Id::new(section),
@@ -10823,6 +10848,32 @@ impl App {
             self.say("That word is already in your dictionary.");
             return;
         }
+        self.keep_words(&format!("Added {word} to your dictionary."));
+    }
+
+    /// Put the typed word in the personal dictionary, from the box in Settings.
+    fn add_typed_word(&mut self) {
+        let Some(word) = profile::clean_word(&self.words_new) else {
+            self.say("A word is three or more letters. Accented words are not checked, so they need no entry.");
+            return;
+        };
+        self.words_new.clear();
+        if !self.my_words.insert(word.clone()) {
+            self.say("That word is already in your dictionary.");
+            return;
+        }
+        self.keep_words(&format!("Added {word} to your dictionary."));
+    }
+
+    /// Take a word out of the personal dictionary, so it is underlined again where it is wrong.
+    fn remove_word(&mut self, word: &str) {
+        if self.my_words.remove(word) {
+            self.keep_words(&format!("Removed {word} from your dictionary."));
+        }
+    }
+
+    /// Write the personal words, hand them to the spellchecker, and check the page again.
+    fn keep_words(&mut self, said: &str) {
         let words: Vec<String> = self.my_words.iter().cloned().collect();
         if let Err(err) = profile::store_words(&self.dir, &words) {
             self.message = err;
@@ -10831,7 +10882,7 @@ impl App {
         self.share_words();
         self.proof_body.clear();
         self.maybe_proof();
-        self.say(&format!("Added {word} to your dictionary."));
+        self.say(said);
     }
 
     fn say(&mut self, text: &str) {
@@ -12457,6 +12508,7 @@ impl App {
                         Self::section("settings-card", self.card_section()),
                         Self::section("settings-appearance", self.appearance_section()),
                         Self::section("settings-writing", self.writing_section()),
+                        Self::section("settings-spelling", self.spelling_section()),
                         Self::section("settings-time", self.time_section()),
                         Self::section("settings-devices", self.devices_sheet()),
                         Self::section("settings-recovery", self.recovery_sheet()),
@@ -12715,6 +12767,74 @@ impl App {
                 ]
                 .spacing(8),
                 sample,
+            ]
+            .spacing(10)
+            .into(),
+        )
+    }
+
+    /// The words added to the spellchecker: find one, add one, take one out.
+    fn spelling_section(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let find = self.words_find.trim().to_lowercase();
+        let shown: Vec<&String> = self
+            .my_words
+            .iter()
+            .filter(|word| find.is_empty() || word.contains(&find))
+            .collect();
+        let mut list = column![].spacing(2);
+        for word in shown.iter().take(WORDS_SHOWN) {
+            list = list.push(
+                row![
+                    text((*word).clone()).size(14).width(Fill),
+                    ghost_label_owned("Remove".to_owned(), Message::WordRemove((*word).clone())),
+                ]
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        let summary = if self.my_words.is_empty() {
+            "No words yet. Put the cursor in an underlined word and press Ctrl or Cmd + Shift + D, or type one above."
+                .to_owned()
+        } else if shown.is_empty() {
+            "No word matches.".to_owned()
+        } else if shown.len() > WORDS_SHOWN {
+            format!(
+                "{} words match. The first {WORDS_SHOWN} are shown; search to narrow them.",
+                shown.len()
+            )
+        } else {
+            format!(
+                "{} {}.",
+                self.my_words.len(),
+                if self.my_words.len() == 1 {
+                    "word"
+                } else {
+                    "words"
+                }
+            )
+        };
+        settings_card(
+            "Spelling",
+            column![
+                text("Words you added, so they are not underlined. They stay on this computer, in a file in the notebook folder, and are not sent anywhere. A word with an accent is never checked, so it needs no entry.")
+                    .size(14)
+                    .color(ink.muted),
+                row![
+                    text_input("Add a word", &self.words_new)
+                        .on_input(Message::WordsNew)
+                        .on_submit(Message::WordsAdd)
+                        .padding(8)
+                        .size(14),
+                    ghost_label("Add", Message::WordsAdd),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+                text_input("Search your words", &self.words_find)
+                    .on_input(Message::WordsFind)
+                    .padding(8)
+                    .size(14),
+                text(summary).size(13).color(ink.muted),
+                list,
             ]
             .spacing(10)
             .into(),
@@ -15350,14 +15470,18 @@ fn snoozed(current: Option<due::Due>, to: SnoozeTo, today: dates::Date, minutes:
     }
 }
 
+/// The most personal words listed at once in Settings.
+const WORDS_SHOWN: usize = 100;
+
 /// The note the habits are written in.
 const HABITS_NOTE: &str = "Habits";
 
 /// The sections of Settings, by the name each is found by, and what the link to it says.
-const SETTINGS_SECTIONS: [(&str, &str); 10] = [
+const SETTINGS_SECTIONS: [(&str, &str); 11] = [
     ("settings-card", "Your card"),
     ("settings-appearance", "Appearance"),
     ("settings-writing", "Writing"),
+    ("settings-spelling", "Spelling"),
     ("settings-time", "Time and dates"),
     ("settings-devices", "Devices"),
     ("settings-recovery", "Recovery"),
@@ -21272,6 +21396,50 @@ mod app_tests {
         assert!(again.my_words.contains("zzquuxword"));
         super::markdown::set_personal_words(&[]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_personal_words_are_added_found_and_removed_from_settings() {
+        let _turn = one_at_a_time();
+        let dir = folder("dictionary-settings");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::ShowSettings);
+        // A word typed in the box, in any case, is kept as lowercase letters.
+        let _ = app.update(Message::WordsNew("  Zzquuxone ".to_owned()));
+        let _ = app.update(Message::WordsAdd);
+        assert!(app.my_words.contains("zzquuxone"), "{}", app.message);
+        assert!(app.words_new.is_empty(), "the box is cleared");
+        assert_eq!(super::profile::load_words(&dir), ["zzquuxone"]);
+        // What is not a word is refused, and says why.
+        for bad in ["ab", "cafe1", "caf\u{e9}s", "two words", ""] {
+            let _ = app.update(Message::WordsNew(bad.to_owned()));
+            let _ = app.update(Message::WordsAdd);
+            assert!(
+                app.message.contains("three or more"),
+                "{bad}: {}",
+                app.message
+            );
+        }
+        assert_eq!(app.my_words.len(), 1);
+        // While it is in the list the spellchecker lets it be, and once removed it does not.
+        let _ = app.update(Message::WordsNew("zzquuxtwo".to_owned()));
+        let _ = app.update(Message::WordsAdd);
+        assert!(super::markdown::misspellings("a zzquuxone here").is_empty());
+        let _ = app.update(Message::WordRemove("zzquuxone".to_owned()));
+        assert!(super::markdown::misspellings("a zzquuxone here").contains("zzquuxone"));
+        assert_eq!(super::profile::load_words(&dir), ["zzquuxtwo"]);
+        super::markdown::set_personal_words(&[]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_accented_word_is_never_judged() {
+        // The spellchecker only judges plain English letters, so a word with an accent is not
+        // underlined and the personal dictionary has no need to hold one.
+        assert!(
+            super::markdown::misspellings("a caf\u{e9} and a r\u{e9}sum\u{e9} here").is_empty()
+        );
     }
 
     #[test]
