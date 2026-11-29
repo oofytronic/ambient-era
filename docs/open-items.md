@@ -77,6 +77,14 @@ No layout here has been seen in a real window. The width checks measure the layo
 - **A card taller than a short window** is cut, not scrolled, except the task views and the chat chooser, which scroll.
 - **Settings, the invite page, and the chat list** were looked at only as far as the widths above. They have not been combed for spacing.
 
+## The right-press menu
+
+- **No long press.** A touch device has no right-press. The `⋯` on a row is the way, and the menu would need a long press on a phone. Nothing is built for that yet.
+- **The `⋯` shows on hover.** A row on a window with no pointer has none, so only the Menu key reaches the menu there. A task shows it while it is the picked one.
+- **No spelling suggestions** in the writing's menu, since there is no suggestion list. It offers adding the word to the dictionary.
+- **The menu opens at the pointer** even when it is opened from the keyboard, so after the Menu key it is where the mouse last was.
+- **A right-press on the menu's own padding or outside closes it,** and does not open another menu. Press again.
+
 ## Notes and time
 
 - **A note written before 2026-11-25 has no date.** It is left out of the date filter and has no time in its history. Nothing can add one to an old event.

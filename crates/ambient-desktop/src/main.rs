@@ -26,6 +26,7 @@ use qrcode::QrCode;
 
 mod backups;
 mod clock;
+mod context;
 mod dates;
 mod due;
 mod export;
@@ -339,6 +340,8 @@ struct App {
     habit_draft: String,
     /// The habit being asked about removing, by key.
     habit_confirm: Option<String>,
+    /// The right-press menu, while it is open.
+    context: Option<context::Open>,
     subtask_for: Option<(String, usize)>,
     subtask_text: String,
     /// Add the task as typed, with no dates or priority read out of the words.
@@ -779,6 +782,18 @@ enum Message {
     /// Ask first: the habit's check-ins are erased with it.
     HabitAskRemove(String),
     HabitKeep,
+    /// Open the right-press menu on this.
+    OpenContext(context::Target),
+    ContextRun(usize),
+    ContextEnter,
+    /// The Menu key, or Shift and F10.
+    ContextKey,
+    /// A right-press in the writing, at this byte.
+    ContextEditor {
+        byte: usize,
+    },
+    /// These, one after another.
+    Chain(Vec<Message>),
     HabitRemove(String),
     HabitEraseOrphans,
     HabitEdit(String),
@@ -1425,6 +1440,7 @@ impl App {
             habit_month: (2026, 1),
             habit_draft: String::new(),
             habit_confirm: None,
+            context: None,
             subtask_for: None,
             subtask_text: String::new(),
             quick_literal: false,
@@ -2682,6 +2698,10 @@ impl App {
                 self.palette_pick = 0;
                 Task::none()
             }
+            Message::PaletteMove(step) if self.context.is_some() => {
+                self.context_move(step);
+                Task::none()
+            }
             Message::PaletteMove(step) => {
                 let last = self.palette_rows().len().saturating_sub(1);
                 let next = i64::try_from(self.palette_pick)
@@ -2859,6 +2879,35 @@ impl App {
                 self.habit_confirm = Some(key);
                 Task::none()
             }
+            Message::OpenContext(target) => {
+                self.open_context(target);
+                Task::none()
+            }
+            Message::ContextRun(at) => self.context_run(at),
+            Message::ContextEnter => match self.context.as_ref().map(|open| open.pick) {
+                Some(at) => self.context_run(at),
+                None => Task::none(),
+            },
+            Message::ContextKey => {
+                self.context_for_choice();
+                Task::none()
+            }
+            Message::ContextEditor { byte } => {
+                // A right-press in a selection keeps it. Anywhere else it puts the caret there.
+                let inside = self
+                    .body
+                    .selection_bounds()
+                    .is_some_and(|(from, to)| (from..=to).contains(&byte));
+                if !inside {
+                    self.body
+                        .place_byte(markdown::snap_caret(&self.body.text(), byte));
+                }
+                self.open_context(context::Target::Editor);
+                Task::none()
+            }
+            Message::Chain(messages) => {
+                Task::batch(messages.into_iter().map(|message| self.update(message)))
+            }
             Message::HabitKeep => {
                 self.habit_confirm = None;
                 Task::none()
@@ -2908,6 +2957,7 @@ impl App {
             }
             Message::RenameSave => self.rename_save(),
             Message::CloseOverlays => {
+                self.context = None;
                 self.rename = None;
                 self.palette = None;
                 self.capture = None;
@@ -3414,6 +3464,9 @@ impl App {
                     .align_y(iced::alignment::Vertical::Bottom)
                     .padding(16),
             );
+        }
+        if let Some(menu) = self.context_layer() {
+            layers = layers.push(menu);
         }
         if let Some(left) = self.veil() {
             // The last layer, over the page and not the left panel: the page's own color at a
@@ -4145,15 +4198,18 @@ impl App {
         let mut face = row![name_row].align_y(iced::Alignment::Center);
         if over && self.list_drag.is_none() {
             face = face.push(mini_button(
-                mini_handle(Mini::Pencil, self.is_dark()),
-                "Rename or merge this group",
-                Message::RenameGroupOpen(group_key(&tag_path(path))),
+                mini_handle(Mini::More, self.is_dark()),
+                "More: read, export, rename",
+                Message::OpenContext(context::Target::Group(path.to_owned())),
             ));
         }
         let line = line.push(
             mouse_area(face)
                 .on_enter(Message::RowHover(top.clone(), true))
-                .on_exit(Message::RowHover(top, false)),
+                .on_exit(Message::RowHover(top, false))
+                .on_right_press(Message::OpenContext(context::Target::Group(
+                    path.to_owned(),
+                ))),
         );
         if landing {
             return column![line, drop_bar()].into();
@@ -4165,38 +4221,29 @@ impl App {
     /// way to read it through, and a way to take it out as one file.
     fn group_banner(&self, tag: &str) -> Element<'_, Message> {
         let ink = self.ink();
-        column![
-            button(
-                row![
-                    text(format!("In {tag}")).size(13).width(Fill),
-                    text("Show all").size(12).color(ink.muted),
-                ]
-                .spacing(6),
-            )
-            .width(Fill)
-            .padding([4.0, 8.0])
-            .on_press(Message::PickTag(Some(tag.to_owned())))
-            .style(list_row(true)),
+        let menu = Message::OpenContext(context::Target::Group(tag.to_owned()));
+        mouse_area(
             row![
+                button(
+                    row![
+                        text(format!("In {tag}")).size(13).width(Fill),
+                        text("Show all").size(12).color(ink.muted),
+                    ]
+                    .spacing(6),
+                )
+                .width(Fill)
+                .padding([4.0, 8.0])
+                .on_press(Message::PickTag(Some(tag.to_owned())))
+                .style(list_row(true)),
                 mini_button(
-                    mini_handle(Mini::Book, self.is_dark()),
-                    "Read this group, one note after another",
-                    Message::ToggleRead,
-                ),
-                mini_button(
-                    mini_handle(Mini::Download, self.is_dark()),
-                    "Export this group as Markdown",
-                    Message::ExportGroup(export::Kind::Markdown),
-                ),
-                mini_button(
-                    mini_handle(Mini::Printer, self.is_dark()),
-                    "Print this group or save it as PDF",
-                    Message::ExportGroup(export::Kind::Page),
+                    mini_handle(Mini::More, self.is_dark()),
+                    "More: read, export, rename",
+                    menu.clone(),
                 ),
             ]
-            .spacing(2),
-        ]
-        .spacing(2)
+            .align_y(iced::Alignment::Center),
+        )
+        .on_right_press(menu)
         .into()
     }
 
@@ -4283,23 +4330,11 @@ impl App {
         if let Some(key) = movable {
             tools = tools.push(grip(mini_handle(Mini::Grip, self.is_dark()), key, &note.id));
         }
-        let held = self.pinned.contains(&note.id);
-        tools = tools.push(hover_label(
-            button(text(if held { "Unpin" } else { "Pin" }).size(12))
-                .padding([4.0, 6.0])
-                .on_press(Message::TogglePin(note.id.clone()))
-                .style(ghost_style),
-            if held {
-                "Take it off the top of the list"
-            } else {
-                "Keep it at the top of the list"
-            },
-        ));
         tools
             .push(mini_button(
-                mini_handle(Mini::Trash, self.is_dark()),
-                "Delete this note",
-                Message::AskDeleteNote(note.id.clone()),
+                mini_handle(Mini::More, self.is_dark()),
+                "More: pin, send, export, delete",
+                Message::OpenContext(context::Target::Note(note.id.clone())),
             ))
             .into()
     }
@@ -4387,7 +4422,8 @@ impl App {
         }
         let row_hit = mouse_area(layers)
             .on_enter(Message::RowHover(note.id.clone(), true))
-            .on_exit(Message::RowHover(note.id.clone(), false));
+            .on_exit(Message::RowHover(note.id.clone(), false))
+            .on_right_press(Message::OpenContext(context::Target::Note(note.id.clone())));
         // A level in is a step right, and a thin line down the left shows which group it is in.
         let mut line = row![].align_y(iced::Alignment::Center);
         for _ in 0..depth {
@@ -4413,17 +4449,20 @@ impl App {
             .cloned()
             .unwrap_or_else(|| hit.label.clone());
         let id = hit.id.clone();
-        button(
-            column![
-                text(label).size(15).width(Fill),
-                text(hit.line.clone()).size(12).color(ink.muted).width(Fill),
-            ]
-            .spacing(2),
+        mouse_area(
+            button(
+                column![
+                    text(label).size(15).width(Fill),
+                    text(hit.line.clone()).size(12).color(ink.muted).width(Fill),
+                ]
+                .spacing(2),
+            )
+            .width(Fill)
+            .padding([8.0, 10.0])
+            .on_press(Message::SelectChat(id.clone()))
+            .style(list_row(false)),
         )
-        .width(Fill)
-        .padding([8.0, 10.0])
-        .on_press(Message::SelectChat(id))
-        .style(list_row(false))
+        .on_right_press(Message::OpenContext(context::Target::Chat(id)))
         .into()
     }
 
@@ -5555,7 +5594,11 @@ impl App {
         column![
             mouse_area(indented)
                 .on_enter(Message::RowHover(key.clone(), true))
-                .on_exit(Message::RowHover(key, false)),
+                .on_exit(Message::RowHover(key, false))
+                .on_right_press(Message::OpenContext(context::Target::Task {
+                    id: task.note_id.clone(),
+                    line: task.line,
+                })),
             hairline(),
         ]
         .width(Fill)
@@ -5710,86 +5753,16 @@ impl App {
                 .spacing(8)
                 .into();
         }
-        let mut actions = row![].spacing(2).align_y(iced::Alignment::Center);
-        let words = |label: String, hint: &'static str, color: Color, message: Message| {
-            hover_label(
-                button(text(label).size(12).color(color))
-                    .padding([4.0, 6.0])
-                    .on_press(message)
-                    .style(ghost_style),
-                hint,
-            )
-        };
-        let muted = self.ink().muted;
-        if !task.done {
-            actions = actions.push(words(
-                task.priority
-                    .map_or("!".to_owned(), |p| p.token().to_owned()),
-                "Priority: press to change",
-                task.priority.map_or(muted, priority_color),
-                Message::CyclePriority {
-                    id: task.note_id.clone(),
-                    line,
-                },
-            ));
-            actions = actions.push(words(
-                "Snooze".to_owned(),
-                "Put it off",
-                muted,
-                Message::SnoozeToggle {
-                    id: task.note_id.clone(),
-                    line,
-                },
-            ));
-            actions = actions.push(words(
-                "+ Subtask".to_owned(),
-                "Add a task under this one",
-                muted,
-                Message::SubtaskOpen {
-                    id: task.note_id.clone(),
-                    line,
-                },
-            ));
-        }
-        if self.task_neighbor(task, true) {
-            actions = actions.push(mini_button(
-                mini_handle(Mini::Up, dark),
-                "Up",
-                Message::MoveTask {
-                    id: task.note_id.clone(),
-                    line,
-                    up: true,
-                },
-            ));
-        }
-        if self.task_neighbor(task, false) {
-            actions = actions.push(mini_button(
-                mini_handle(Mini::Down, dark),
-                "Down",
-                Message::MoveTask {
-                    id: task.note_id.clone(),
-                    line,
-                    up: false,
-                },
-            ));
-        }
-        actions = actions.push(mini_button(
-            mini_handle(Mini::Pencil, dark),
-            "Rename",
-            Message::BeginTaskEdit {
+        // What can be done with a task is in its menu: right-press it, or press this.
+        row![mini_button(
+            mini_handle(Mini::More, dark),
+            "More: priority, snooze, subtask, move, remove",
+            Message::OpenContext(context::Target::Task {
                 id: task.note_id.clone(),
                 line,
-            },
-        ));
-        actions = actions.push(mini_button(
-            mini_handle(Mini::Trash, dark),
-            "Remove",
-            Message::RemoveTask {
-                id: task.note_id.clone(),
-                line,
-            },
-        ));
-        actions.into()
+            }),
+        )]
+        .into()
     }
 
     fn rebuild_tasks(&mut self) {
@@ -6546,6 +6519,7 @@ impl App {
     /// A card that takes the keyboard is up: the palette, the quick capture box, or the templates.
     fn overlay_open(&self) -> bool {
         self.palette.is_some()
+            || self.context.is_some()
             || self.capture.is_some()
             || self.templates_open
             || self.rename.is_some()
@@ -6623,6 +6597,11 @@ impl App {
         let query = self.palette.as_deref().unwrap_or("");
         let mut actions = Self::fixed_actions();
         if self.tag.is_some() {
+            actions.push((
+                "Read this group, one note after another",
+                "Notes",
+                Message::ToggleRead,
+            ));
             actions.push((
                 "Export this group as Markdown",
                 "One file, in order",
@@ -9869,12 +9848,6 @@ impl App {
         if show_time && !when.is_empty() {
             meta = meta.push(text(when).size(11).color(time_color));
         }
-        meta = meta.push(
-            button(text("Copy").size(11))
-                .padding([0, 2])
-                .on_press(Message::CopyChat(copy_text))
-                .style(move |theme, status| copy_style(theme, status, mine)),
-        );
         if let Some(cite) = line.cite.clone() {
             let label = self
                 .catalog
@@ -9900,7 +9873,11 @@ impl App {
         if show_who && !line.sender.is_empty() {
             stack = stack.push(speaker(&self.person_name(&line.sender), &line.sender));
         }
-        stack = stack.push(bubble);
+        // Copy is in the message's menu: right-press it.
+        stack = stack.push(
+            mouse_area(bubble)
+                .on_right_press(Message::OpenContext(context::Target::Bubble(copy_text))),
+        );
         container(stack)
             .width(Fill)
             .align_x(if mine {
@@ -10459,6 +10436,11 @@ impl App {
             self.spotlight && self.focused(),
             menu,
         );
+        // A right-press anywhere in the writing the lines did not take, such as the line being
+        // typed in, opens the menu at the caret.
+        let page: Element<'_, Message> = mouse_area(page)
+            .on_right_press(Message::OpenContext(context::Target::Editor))
+            .into();
         let Some((y, height)) = (!dragging)
             .then(|| self.body.selection_origin(self.writing_width()))
             .flatten()
@@ -15799,6 +15781,21 @@ fn window_event(
             })
         }
         iced::Event::Window(iced::window::Event::Focused) => Some(Message::ClockTick),
+        iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+            // Where a menu opens. Two numbers, and no message, so moving never goes to `update`.
+            context::note_pointer(position);
+            None
+        }
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, modifiers, .. })
+            if status == iced::event::Status::Ignored
+                && (matches!(
+                    key.as_ref(),
+                    Key::Named(iced::keyboard::key::Named::ContextMenu)
+                ) || (modifiers.shift()
+                    && matches!(key.as_ref(), Key::Named(iced::keyboard::key::Named::F10)))) =>
+        {
+            Some(Message::ContextKey)
+        }
         iced::Event::Mouse(iced::mouse::Event::WheelScrolled { .. }) => scroll_seen(),
         iced::Event::Mouse(
             iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)
@@ -16121,6 +16118,7 @@ fn overlay_key(
         Key::Named(iced::keyboard::key::Named::Escape) => Some(Message::CloseOverlays),
         Key::Named(iced::keyboard::key::Named::ArrowDown) => Some(Message::PaletteMove(1)),
         Key::Named(iced::keyboard::key::Named::ArrowUp) => Some(Message::PaletteMove(-1)),
+        Key::Named(iced::keyboard::key::Named::Enter) => Some(Message::ContextEnter),
         _ => None,
     }
 }
@@ -16490,12 +16488,15 @@ fn chat_row(
     if !preview.is_empty() {
         lines = lines.push(text(preview).size(12).style(muted_style));
     }
-    button(lines)
-        .width(Fill)
-        .padding([8.0, 10.0])
-        .on_press(Message::SelectChat(id))
-        .style(list_row(selected))
-        .into()
+    mouse_area(
+        button(lines)
+            .width(Fill)
+            .padding([8.0, 10.0])
+            .on_press(Message::SelectChat(id.clone()))
+            .style(list_row(selected)),
+    )
+    .on_right_press(Message::OpenContext(context::Target::Chat(id)))
+    .into()
 }
 
 fn clip_chars(text: String, max: usize) -> String {
@@ -16935,9 +16936,7 @@ enum Mini {
     Quote,
     Send,
     Lamp,
-    Book,
-    Download,
-    Printer,
+    More,
 }
 
 fn mini_button(
@@ -16954,7 +16953,7 @@ fn mini_button(
 
 fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
     use std::sync::OnceLock;
-    static HANDLES: OnceLock<[iced_image::Handle; 32]> = OnceLock::new();
+    static HANDLES: OnceLock<[iced_image::Handle; 28]> = OnceLock::new();
     let handles = HANDLES.get_or_init(|| {
         let ink = [0xED, 0xEA, 0xDE];
         let day = [0x1C, 0x19, 0x17];
@@ -16985,12 +16984,8 @@ fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
             iced_image::Handle::from_bytes(icon_png(day, send_ink)),
             iced_image::Handle::from_bytes(icon_png(ink, lamp_ink)),
             iced_image::Handle::from_bytes(icon_png(day, lamp_ink)),
-            iced_image::Handle::from_bytes(icon_png(ink, book_ink)),
-            iced_image::Handle::from_bytes(icon_png(day, book_ink)),
-            iced_image::Handle::from_bytes(icon_png(ink, download_ink)),
-            iced_image::Handle::from_bytes(icon_png(day, download_ink)),
-            iced_image::Handle::from_bytes(icon_png(ink, printer_ink)),
-            iced_image::Handle::from_bytes(icon_png(day, printer_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, more_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, more_ink)),
         ]
     });
     let index = match kind {
@@ -17007,9 +17002,7 @@ fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
         Mini::Quote => 20,
         Mini::Send => 22,
         Mini::Lamp => 24,
-        Mini::Book => 26,
-        Mini::Download => 28,
-        Mini::Printer => 30,
+        Mini::More => 26,
     } + usize::from(!dark);
     handles
         .get(index)
@@ -17082,31 +17075,11 @@ fn lamp_ink(dx: f64, dy: f64) -> bool {
     ring || neck || base
 }
 
-/// Whether a point is on the outline of a box: inside it, and not inside it shrunk by `t`.
-fn on_frame(dx: f64, dy: f64, left: f64, top: f64, right: f64, bottom: f64, t: f64) -> bool {
-    let inside = |l: f64, tp: f64, r: f64, b: f64| dx >= l && dx <= r && dy >= tp && dy <= b;
-    inside(left, top, right, bottom) && !inside(left + t, top + t, right - t, bottom - t)
-}
-
-/// An open book: two pages meeting at a spine. Read.
-fn book_ink(dx: f64, dy: f64) -> bool {
-    on_frame(dx, dy, -20.0, -14.0, -0.5, 14.0, 3.2) || on_frame(dx, dy, 0.5, -14.0, 20.0, 14.0, 3.2)
-}
-
-/// An arrow down into a tray: save a file.
-fn download_ink(dx: f64, dy: f64) -> bool {
-    let stem = dx.abs() < 2.8 && (-18.0..2.0).contains(&dy);
-    let head = (-1.0..10.0).contains(&dy) && dx.abs() < (10.0 - dy) * 1.05;
-    let tray = (13.0..17.0).contains(&dy) && dx.abs() < 19.0;
-    let sides = (7.0..17.0).contains(&dy) && (16.0..19.5).contains(&dx.abs());
-    stem || head || tray || sides
-}
-
-/// A printer: a sheet going in, a body, and a sheet coming out.
-fn printer_ink(dx: f64, dy: f64) -> bool {
-    on_frame(dx, dy, -11.0, -18.0, 11.0, -6.0, 3.0)
-        || on_frame(dx, dy, -19.0, -6.0, 19.0, 9.0, 3.2)
-        || on_frame(dx, dy, -11.0, 3.0, 11.0, 18.0, 3.0)
+/// Three dots in a row: more, which is the menu of what can be done with the thing.
+fn more_ink(dx: f64, dy: f64) -> bool {
+    [-14.0, 0.0, 14.0]
+        .iter()
+        .any(|at| (dx - at).hypot(dy) < 4.6)
 }
 
 /// A cross: add.
@@ -20891,6 +20864,137 @@ mod app_tests {
         app.adopt_open_book(Notebook::open(&dir).expect("open"));
         let _ = app.update(Message::ShowTasks);
         assert_eq!(app.habits.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_thing_has_a_menu_of_what_can_be_done_with_it_and_only_what_applies() {
+        use super::context::Target;
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("context-items");
+        let labels = |app: &mut App, target: Target| -> Vec<String> {
+            app.open_context(target);
+            app.context_items()
+                .into_iter()
+                .map(|each| each.label)
+                .collect()
+        };
+        // A note, pinned or not.
+        let note = labels(&mut app, Target::Note("n".to_owned()));
+        assert_eq!(note[1], "Pin to the top");
+        assert!(note.contains(&"Delete".to_owned()));
+        app.pinned = vec!["n".to_owned()];
+        assert_eq!(labels(&mut app, Target::Note("n".to_owned()))[1], "Unpin");
+        // A group, in view or not.
+        let group = labels(&mut app, Target::Group("Novel".to_owned()));
+        assert_eq!(group[0], "Show only this group");
+        assert!(group.contains(&"Read as one".to_owned()));
+        app.tag = Some("Novel".to_owned());
+        assert_eq!(
+            labels(&mut app, Target::Group("Novel".to_owned()))[0],
+            "Show all notes"
+        );
+        // A task: open or done, and one that is not there has no menu.
+        app.tasks = vec![super::TaskRow {
+            note_id: "t".to_owned(),
+            note_title: "Tasks".to_owned(),
+            line: 0,
+            done: false,
+            due: None,
+            priority: None,
+            depth: 0,
+            parent: None,
+            kids: (0, 0),
+            text: "call".to_owned(),
+        }];
+        let task = labels(
+            &mut app,
+            Target::Task {
+                id: "t".to_owned(),
+                line: 0,
+            },
+        );
+        assert_eq!(task[0], "Check");
+        assert!(task.contains(&"Add a subtask".to_owned()));
+        app.tasks[0].done = true;
+        let done = labels(
+            &mut app,
+            Target::Task {
+                id: "t".to_owned(),
+                line: 0,
+            },
+        );
+        assert_eq!(done[0], "Uncheck");
+        assert!(
+            !done.contains(&"Add a subtask".to_owned()),
+            "a done task is not given a subtask"
+        );
+        assert!(
+            labels(
+                &mut app,
+                Target::Task {
+                    id: "x".to_owned(),
+                    line: 9
+                }
+            )
+            .is_empty()
+        );
+        // A message, and the writing with and without words selected.
+        assert_eq!(labels(&mut app, Target::Bubble("hi".to_owned())), ["Copy"]);
+        app.body.load("some words here");
+        app.body.place_byte(3);
+        let plain = labels(&mut app, Target::Editor);
+        assert!(
+            !plain.contains(&"Cut".to_owned()),
+            "nothing selected, nothing to cut"
+        );
+        assert!(plain.contains(&"Paste".to_owned()) && plain.contains(&"Bold".to_owned()));
+        assert!(plain.contains(&"Add the word to your dictionary".to_owned()));
+        app.body.select_between(0, 4);
+        assert!(labels(&mut app, Target::Editor).contains(&"Cut".to_owned()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_menu_is_moved_with_the_arrows_run_with_enter_and_opened_from_the_keyboard() {
+        use super::context::Target;
+        let _turn = one_at_a_time();
+        let dir = folder("context-keys");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::ShowChat);
+        // The Menu key opens the menu for the open conversation, and nothing when none is open.
+        let _ = app.update(Message::ContextKey);
+        assert!(app.context.is_none());
+        app.chat_id = Some("c".to_owned());
+        let _ = app.update(Message::ContextKey);
+        assert!(matches!(
+            app.context.as_ref().map(|o| &o.target),
+            Some(Target::Chat(_))
+        ));
+        // Arrows move the highlight and stop at the ends. Escape closes it.
+        let _ = app.update(Message::PaletteMove(1));
+        assert_eq!(app.context.as_ref().map(|o| o.pick), Some(1));
+        let _ = app.update(Message::PaletteMove(-5));
+        assert_eq!(app.context.as_ref().map(|o| o.pick), Some(0));
+        let _ = app.update(Message::PaletteMove(50));
+        assert_eq!(app.context.as_ref().map(|o| o.pick), Some(2), "three rows");
+        assert!(app.overlay_open(), "the keys are the menu's while it is up");
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.context.is_none());
+        // Enter runs the highlighted row: the second is Names and people, which opens the editor
+        // of the names.
+        let _ = app.update(Message::OpenContext(Target::Chat("c".to_owned())));
+        let _ = app.update(Message::PaletteMove(1));
+        let _ = app.update(Message::ContextEnter);
+        assert!(app.context.is_none());
+        assert_eq!(
+            app.alias_editing.as_deref(),
+            Some("c"),
+            "Names and people opened its editor"
+        );
+        // Enter with no menu does nothing.
+        let _ = app.update(Message::ContextEnter);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

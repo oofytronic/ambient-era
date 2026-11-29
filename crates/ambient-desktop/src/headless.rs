@@ -90,6 +90,35 @@ impl Headless {
         messages
     }
 
+    /// Press and release the right button at `at`, and give back the messages that made.
+    pub(super) fn right_click(&mut self, app: &App, size: Size, at: Point) -> Vec<Message> {
+        let theme = super::theme(app);
+        let mut ui = UserInterface::build(app.view(), size, Cache::new(), &mut self.renderer);
+        let mut messages = Vec::new();
+        let cursor = mouse::Cursor::Available(at);
+        ui.draw(
+            &mut self.renderer,
+            &theme,
+            &renderer::Style {
+                text_color: Color::BLACK,
+            },
+            cursor,
+        );
+        let events = [
+            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
+        ];
+        let _ = ui.update(
+            &events,
+            cursor,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut messages,
+        );
+        messages
+    }
+
     /// Layout of the whole window, and the content areas of its scroll areas, which are allowed
     /// to be bigger than what shows.
     pub(super) fn layout(&mut self, app: &App, size: Size) -> (Node, Vec<Rectangle>) {
@@ -903,6 +932,12 @@ fn busy_day(app: &mut App) {
     let _ = app.update(Message::ShowTasks);
 }
 
+fn busy_menu(app: &mut App) {
+    // At the far corner, so the menu has to be kept inside the window to stay clear of its edge.
+    super::context::note_pointer(Point::new(5000.0, 5000.0));
+    app.open_context(super::context::Target::Note("a".to_owned()));
+}
+
 fn busy_spelling(app: &mut App) {
     app.my_words = (0..150)
         .map(|n| format!("wordnumber{}", "x".repeat(n % 40 + 3)))
@@ -935,6 +970,7 @@ fn busy_states() -> Vec<Busy> {
             Box::new(busy_settings),
         ),
         ("the day with tasks and a habit by time", Box::new(busy_day)),
+        ("a right-press menu in the far corner", Box::new(busy_menu)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
     ]
@@ -966,6 +1002,7 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.backup_problem.clear();
             app.habit_open = None;
             app.habit_confirm = None;
+            app.context = None;
             app.task_pick = None;
             let _ = app.update(Message::ShowNotes);
         }
@@ -1167,5 +1204,70 @@ fn the_tags_stay_in_the_middle_of_the_note_bar_however_long_the_title_is() {
         );
         screen.draw(&app, size);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The menu on a right-press: what it offers, that it opens on a real right-press of a row, that
+/// it stays inside the window, and that a press on an item runs it and a press elsewhere closes it.
+#[test]
+fn the_right_press_menu_opens_on_a_row_stays_in_the_window_and_runs_an_item() {
+    use super::context::Target;
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-context");
+    let size = Size::new(1400.0, 800.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1400.0);
+    let mut notes = Vec::new();
+    for title in ["Alpha", "Bravo"] {
+        notes = super::write_snapshot(&dir, None, title, "words")
+            .expect("write")
+            .1;
+    }
+    let _ = app.update(Message::Applied(Ok(notes)));
+    let _ = app.update(Message::ShowNotes);
+    let mut screen = Headless::new();
+    // A real right-press somewhere down the list opens the menu for a note.
+    let mut opened = None;
+    let mut y = 110.0;
+    while y < 500.0 && opened.is_none() {
+        let sent = screen.right_click(&app, size, Point::new(120.0, y));
+        opened = sent.into_iter().find_map(|message| match message {
+            Message::OpenContext(Target::Note(id)) => Some(id),
+            _ => None,
+        });
+        y += 8.0;
+    }
+    let id = opened.expect("a right-press on a note row opens its menu");
+    // At the far corner it is kept inside the window.
+    super::context::note_pointer(Point::new(5000.0, 5000.0));
+    let _ = app.update(Message::OpenContext(Target::Note(id.clone())));
+    let (root, scrollers) = screen.layout(&app, size);
+    let mut edge = Vec::new();
+    past_the_right_edge(&root, Point::ORIGIN, size.width, &scrollers, 0, &mut edge);
+    assert!(edge.is_empty(), "{edge:?}");
+    // At a place, the first item is just inside its top left corner, and pressing it runs it.
+    super::context::note_pointer(Point::new(300.0, 200.0));
+    let _ = app.update(Message::OpenContext(Target::Note(id.clone())));
+    let sent = screen.click(&app, size, Point::new(330.0, 222.0));
+    assert!(
+        sent.iter()
+            .any(|message| matches!(message, Message::ContextRun(0))),
+        "{sent:?}"
+    );
+    let _ = app.update(Message::ContextRun(0));
+    assert!(app.context.is_none(), "the menu closes");
+    assert_eq!(
+        app.selected.as_deref(),
+        Some(id.as_str()),
+        "Open opened the note"
+    );
+    // A press outside the menu closes it.
+    let _ = app.update(Message::OpenContext(Target::Note(id)));
+    let sent = screen.click(&app, size, Point::new(1000.0, 700.0));
+    assert!(
+        sent.iter()
+            .any(|message| matches!(message, Message::CloseOverlays)),
+        "{sent:?}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

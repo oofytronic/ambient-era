@@ -4,9 +4,10 @@
 //! is written in: a day missed is a quiet ring and not a mark against anyone, and the page says
 //! how many of the last seven days were done and not how many were failed.
 
-use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::widget::{button, column, container, mouse_area, row, space, text, text_input};
 use iced::{Color, Element, Fill, Theme};
 
+use super::context::Target;
 use super::habits::{self, Day, Habit};
 use super::{
     App, Message, Mini, TaskRow, field_style, ghost_label, ghost_style, hairline, ink_of,
@@ -187,17 +188,20 @@ impl App {
                 day: today.to_string(),
             },
         );
-        column![
-            container(
-                row![check, face]
-                    .spacing(12)
-                    .align_y(iced::Alignment::Center)
-                    .width(Fill),
-            )
-            .padding([10.0, 6.0]),
-            hairline(),
-        ]
-        .width(Fill)
+        mouse_area(
+            column![
+                container(
+                    row![check, face]
+                        .spacing(12)
+                        .align_y(iced::Alignment::Center)
+                        .width(Fill),
+                )
+                .padding([10.0, 6.0]),
+                hairline(),
+            ]
+            .width(Fill),
+        )
+        .on_right_press(Message::OpenContext(Target::Habit(habit.key())))
         .into()
     }
 
@@ -481,8 +485,8 @@ impl App {
         if !going.is_empty() {
             card = card.push(text(going).size(12).color(ink.muted));
         }
-        column![container(card).padding([12.0, 6.0]), hairline()]
-            .width(Fill)
+        mouse_area(column![container(card).padding([12.0, 6.0]), hairline()].width(Fill))
+            .on_right_press(Message::OpenContext(Target::Habit(habit.key())))
             .into()
     }
 

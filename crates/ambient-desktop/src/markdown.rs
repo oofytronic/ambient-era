@@ -5614,6 +5614,23 @@ impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for PageText
         }
         let bounds = layout.bounds();
         match event {
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right))
+                if cursor
+                    .position()
+                    .is_some_and(|point| bounds.contains(point)) =>
+            {
+                // The menu of the writing, with the caret put where the press was.
+                let point = cursor.position().unwrap_or_default();
+                let byte = hit_byte(
+                    &self.pieces,
+                    self.fill,
+                    bounds.size(),
+                    point_in(bounds, point),
+                );
+                shell.publish(Message::ContextEditor { byte });
+                shell.capture_event();
+                return;
+            }
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left))
                 if cursor
                     .position()

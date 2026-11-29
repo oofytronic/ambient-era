@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-09 — a right-press menu
+
+Notes, groups, tasks, habits, conversations, messages, and the writing have a menu on a right-press, and on a `⋯` under the pointer on a row. It replaces the hover buttons on rows, the three icons on a group, and the Copy button on a message. Every item is something the window already did.
+
 ## 2026-12-08 — small style changes to the bars and the group banner
 
 The id card lost its colored stripe. Read, Export, and Print for a group are icons with hover labels. The people in a chat are on the same line as its name. The count in the Tasks bar sits on the title's baseline. The tags in the note's bar are held in the exact middle of the bar by a small layout widget, and a title that is cut off shows a `…`.
