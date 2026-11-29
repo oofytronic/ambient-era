@@ -154,6 +154,12 @@ See [platforms.md](platforms.md).
 - **There is no Mute or Leave for a conversation,** since neither exists yet.
 - **The panel is shown by default on a wide window,** so the list on the Tasks tab is narrower than it was. The edge arrow shuts it.
 
+## The bar for each tab
+
+- **The Tasks list still has its own large heading** (Today, Open) under the bar, which says the same. One of them can go.
+- **The window's message is small and under the list on the left.** A short line the person has to look for. If a message must be seen at once, it needs a better place.
+- **The note's bar holds the title, the tags, and the links in one row.** A note with very many tags makes the bar taller.
+
 ## Offered, not built
 
 Small things that would help daily use.

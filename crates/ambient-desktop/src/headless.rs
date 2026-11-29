@@ -601,7 +601,7 @@ fn a_long_subtask_with_the_caret_in_it_starts_its_words_beside_its_checkbox() {
     fn rows(node: &Node, at: Point, out: &mut Vec<(f32, f32, f32)>) {
         let b = node.bounds();
         let (x, y) = (at.x + b.x, at.y + b.y);
-        if b.width > 600.0 && b.height > 20.0 && b.height < 200.0 && y > 230.0 {
+        if b.width > 600.0 && b.height > 20.0 && b.height < 200.0 && y > 140.0 {
             let first = node.children().first().map_or(0.0, |c| c.bounds().width);
             out.push((y, b.height, first));
         }
@@ -612,7 +612,7 @@ fn a_long_subtask_with_the_caret_in_it_starts_its_words_beside_its_checkbox() {
     fn boxes(node: &Node, at: Point, out: &mut Vec<f32>) {
         let b = node.bounds();
         let (x, y) = (at.x + b.x, at.y + b.y);
-        if (b.width - 16.0).abs() < 0.5 && (b.height - 16.0).abs() < 0.5 && y > 230.0 {
+        if (b.width - 16.0).abs() < 0.5 && (b.height - 16.0).abs() < 0.5 && y > 140.0 {
             out.push(x);
         }
         for child in node.children() {

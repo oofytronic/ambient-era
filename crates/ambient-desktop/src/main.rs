@@ -3465,37 +3465,7 @@ impl App {
         ]
         .width(Fill)
         .height(Fill);
-        column![self.toolbar(), hairline(), body]
-            .width(Fill)
-            .height(Fill)
-            .into()
-    }
-
-    fn toolbar(&self) -> Element<'_, Message> {
-        let ink = self.ink();
-        let mut bar = row![
-            text("Aerodash")
-                .font(serif())
-                .size(if self.size.width < 980.0 { 20 } else { 24 })
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center)
-        .padding([10.0, 16.0]);
-        if self.size.width >= 900.0 {
-            bar = bar.push(
-                text(self.message.as_str())
-                    .size(13)
-                    .color(ink.muted)
-                    .width(Fill),
-            );
-        } else {
-            bar = bar.push(space().width(Fill));
-        }
-        // With the left panel hidden there is nowhere else for these, so they come back here.
-        if !self.show_list {
-            bar = bar.push(self.status_cluster());
-        }
-        container(bar).width(Fill).into()
+        body.into()
     }
 
     /// Settings, light and dark, whether the note is saved, and the globe.
@@ -3679,7 +3649,7 @@ impl App {
             },
             ..Default::default()
         });
-        let mut side = column![modes]
+        let mut side = column![text("Aerodash").font(serif()).size(24), modes]
             .spacing(14)
             .padding(16)
             .width(Fill)
@@ -3709,7 +3679,12 @@ impl App {
         } else {
             side = side.push(self.note_index());
         }
-        container(column![side, hairline(), self.status_row()].height(Fill))
+        // What the window has to say, under the list. The line is always there, so the controls
+        // under it keep their place.
+        let said = container(text(self.message.as_str()).size(12).color(ink.muted))
+            .padding([4, 16])
+            .width(Fill);
+        container(column![side, said, hairline(), self.status_row()].height(Fill))
             .width(self.side_width())
             .height(Fill)
             .style(surface_pane)
@@ -4498,7 +4473,10 @@ impl App {
                     .style(field_style),
             );
         }
-        page = page.push(tools);
+        // On a wide window the tools are in the bar over the page.
+        if self.compact() {
+            page = page.push(tools);
+        }
         if self.confirm_clear {
             page = page.push(self.clear_confirm());
         }
@@ -6743,11 +6721,131 @@ impl App {
             Sheet::None if self.history_open && !self.compact() => self.history_pane(),
             Sheet::None => self.notes_pane(),
         };
-        container(body)
-            .padding([self.gutter(), self.gutter_x()])
-            .width(Fill)
-            .height(Fill)
-            .into()
+        // The bar and its line are always in the column, empty in focus, so the page under them
+        // keeps its place in the tree and keeps the caret.
+        let (bar, line): (Element<'_, Message>, Element<'_, Message>) = if self.focused() {
+            (space().height(0).into(), space().height(0).into())
+        } else {
+            (self.tab_bar(), hairline())
+        };
+        column![
+            bar,
+            line,
+            container(body)
+                .padding([self.gutter(), self.gutter_x()])
+                .width(Fill)
+                .height(Fill),
+        ]
+        .width(Fill)
+        .height(Fill)
+        .into()
+    }
+
+    /// The bar over the page of a wide window, for the tab that is open: what the thing is called,
+    /// and the controls for the whole of it.
+    fn tab_bar(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let plain = |words: &str| -> Element<'_, Message> {
+            text(words.to_owned())
+                .font(serif())
+                .size(24)
+                .color(ink.text)
+                .into()
+        };
+        let content: Element<'_, Message> = match self.sheet {
+            Sheet::Settings => plain("Settings"),
+            Sheet::Invite => plain("Invite"),
+            Sheet::None if self.screen == Screen::Chat => self.chat_bar(),
+            Sheet::None if self.screen == Screen::Tasks => self.task_bar(),
+            Sheet::None if self.graph_open => plain("Graph"),
+            Sheet::None if self.deleted_open => plain("Recently deleted"),
+            Sheet::None if self.history_open => plain("Version history"),
+            Sheet::None if self.reading => plain(&self.read_title),
+            Sheet::None if self.older.is_some() => plain("An earlier version"),
+            Sheet::None => self.note_bar(),
+        };
+        let mut bar = row![content]
+            .spacing(12)
+            .align_y(iced::Alignment::Center)
+            .padding([10.0, self.gutter_x()]);
+        // With the left panel hidden these have nowhere else to be, so they are at the end here.
+        if !self.show_list {
+            bar = bar
+                .push(text(self.message.as_str()).size(12).color(ink.muted))
+                .push(space().width(Fill))
+                .push(self.status_cluster());
+        }
+        container(bar).width(Fill).into()
+    }
+
+    /// A note's bar: its title, its tags and link, the notes that link to and from it, and the
+    /// button for writing with nothing else in view.
+    fn note_bar(&self) -> Element<'_, Message> {
+        let mut bar = row![
+            container(
+                text_input("Title", &self.title_text)
+                    .id(iced::widget::Id::new("note-title"))
+                    .on_input(Message::TitleChanged)
+                    .on_submit(Message::TitleSubmit)
+                    .font(serif())
+                    .size(26)
+                    .padding([2.0, 0.0])
+                    .style(title_style),
+            )
+            .width(iced::Length::FillPortion(3)),
+            container(self.tag_chips()).width(iced::Length::FillPortion(4)),
+        ]
+        .spacing(16)
+        .align_y(iced::Alignment::Center)
+        .width(Fill);
+        if let Some(line) = self.link_counts() {
+            bar = bar.push(line);
+        }
+        if self.editing_note() {
+            bar = bar.push(mini_button(
+                mini_handle(Mini::Focus, self.is_dark()),
+                "Write without distractions",
+                Message::ToggleFocus,
+            ));
+        }
+        bar.into()
+    }
+
+    /// The Tasks bar: which view is open, how many it has, and the controls for the list.
+    fn task_bar(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let habits = self.task_view == TaskView::Habits;
+        let said = if habits {
+            let left = self.habits_left();
+            format!(
+                "{left} {} left today",
+                if left == 1 { "habit" } else { "habits" }
+            )
+        } else {
+            let open = self.open_tasks().len();
+            format!("{open} {}", if open == 1 { "task" } else { "tasks" })
+        };
+        let mut bar = row![
+            text(self.task_view_name()).font(serif()).size(24),
+            text(said).size(13).color(ink.muted),
+            space().width(Fill),
+        ]
+        .spacing(12)
+        .align_y(iced::Alignment::Center)
+        .width(Fill);
+        if !habits {
+            let searching = self.task_search || !self.task_query.trim().is_empty();
+            bar = bar.push(self.task_tools(searching));
+        }
+        bar.into()
+    }
+
+    /// The Chat bar: who the conversation is with, and the pencil and search.
+    fn chat_bar(&self) -> Element<'_, Message> {
+        if self.chat_id.is_none() {
+            return text("Chat").font(serif()).size(24).into();
+        }
+        self.chat_title_row()
     }
 
     fn unlock_screen(&self) -> Element<'_, Message> {
@@ -6818,7 +6916,7 @@ impl App {
     /// The icon at the top right of a note that goes in and out of focus. In focus it has the
     /// small title beside it, and a button that brings the formatting bar in or sends it away.
     fn focus_chrome<'a>(&'a self, page: Element<'a, Message>) -> Element<'a, Message> {
-        if self.compact() || self.reading || self.older.is_some() || !self.editing_note() {
+        if !self.focused() {
             return page;
         }
         let mut corner = row![].spacing(6).align_y(iced::Alignment::Center);
@@ -7064,8 +7162,9 @@ impl App {
             .into()
     }
 
-    fn chat_header(&self) -> Element<'_, Message> {
-        let ink = self.ink();
+    /// The conversation's name, with the pencil and the search button, and who is in it. In the
+    /// bar over the page on a wide window, and at the top of the page on a narrow one.
+    fn chat_title_row(&self) -> Element<'_, Message> {
         let Some(id) = &self.chat_id else {
             return space().height(0).into();
         };
@@ -7112,6 +7211,20 @@ impl App {
                 );
             }
         }
+        head.into()
+    }
+
+    /// What is at the top of the conversation's page: on a narrow window its name and buttons,
+    /// and on every window the search field when search is open.
+    fn chat_header(&self) -> Element<'_, Message> {
+        if self.chat_id.is_none() {
+            return space().height(0).into();
+        }
+        let searching = self.chat_search || !self.chat_query.trim().is_empty();
+        let mut head = column![].spacing(4);
+        if self.compact() {
+            head = head.push(self.chat_title_row());
+        }
         if searching {
             head = head.push(
                 text_input("Search this conversation", &self.chat_query)
@@ -7121,7 +7234,6 @@ impl App {
                     .style(field_style),
             );
         }
-        let _ = ink;
         head.into()
     }
 
@@ -9767,14 +9879,15 @@ impl App {
                 // The title is small, at the top right of the note, so the writing starts a
                 // little below it. This keeps a line from running under it.
                 page = page.push(space().height(FOCUS_TOP));
-            } else {
+            } else if self.compact() {
+                // A wide window has these in the bar over the page. A narrow one has no bar.
                 page = page.push(
                     text_input("Title", &self.title_text)
                         .id(iced::widget::Id::new("note-title"))
                         .on_input(Message::TitleChanged)
                         .on_submit(Message::TitleSubmit)
                         .font(serif())
-                        .size(if self.compact() { 32.0 } else { 36.0 })
+                        .size(32)
                         .padding([2.0, 0.0])
                         .style(title_style),
                 );
@@ -20642,6 +20755,73 @@ mod app_tests {
             sender: "x".to_owned(),
             cite: cite.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn each_tab_has_its_own_bar_over_the_page_and_focus_clears_it() {
+        use super::{Screen, TaskView};
+        let _turn = one_at_a_time();
+        let dir = folder("tab-bars");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        app.chats = vec![ambient_cli::ConversationSummary {
+            id: "c".to_owned(),
+            label: "Key 12ab".to_owned(),
+            other: String::new(),
+            members: 3,
+            started: true,
+            others: vec!["k1xxxxxxxx".to_owned()],
+        }];
+        let _ = app.update(Message::TitleChanged("A note".to_owned()));
+        // Notes: the title, the tags, the links, and the focus button are in the bar, and the
+        // page holds only the writing.
+        drop(app.view());
+        app.links_to = vec![("b".to_owned(), "Beta".to_owned())];
+        drop(app.view());
+        // The other states of the notes tab each have a bar that says what is open.
+        for open in [
+            Message::ToggleGraph,
+            Message::ToggleDeleted,
+            Message::ToggleHistory,
+        ] {
+            let _ = app.update(Message::ShowNotes);
+            let _ = app.update(open);
+            drop(app.view());
+        }
+        let _ = app.update(Message::ShowNotes);
+        // Tasks: each view, and the habits.
+        for view in [TaskView::Today, TaskView::Open, TaskView::Habits] {
+            let _ = app.update(Message::ShowTaskView(view));
+            let _ = app.update(Message::ShowTasks);
+            drop(app.view());
+        }
+        // Chat: with none open, then one.
+        let _ = app.update(Message::ShowChat);
+        app.chat_id = None;
+        drop(app.view());
+        app.chat_id = Some("c".to_owned());
+        drop(app.view());
+        let _ = app.update(Message::ToggleChatSearch);
+        drop(app.view());
+        // Settings and Invite are named too.
+        let _ = app.update(Message::ShowSettings);
+        drop(app.view());
+        let _ = app.update(Message::ShowInvite);
+        drop(app.view());
+        // Focus clears the bar and keeps the page where it was in the tree.
+        let _ = app.update(Message::ShowNotes);
+        let _ = app.update(Message::ToggleFocus);
+        assert!(app.focused());
+        drop(app.view());
+        let _ = app.update(Message::ToggleFocus);
+        // With the left panel hidden the controls and the message come to the bar.
+        app.show_list = false;
+        app.message = "Saved".to_owned();
+        for screen in [Screen::Notes, Screen::Tasks, Screen::Chat] {
+            app.screen = screen;
+            drop(app.view());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
