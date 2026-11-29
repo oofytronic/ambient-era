@@ -186,9 +186,9 @@ None is a regression.
 
 Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 
-- The page is still drawn in full on every update. A key plus its view is 3 ms at 13 KB, 12 ms at 51 KB, and 46 ms at 194 KB. A cache of the built lines, or drawing only what is on screen, would make it flat.
+- The page is still built and laid out in full on every update, and the cost still grows with the number of lines. It is much cheaper than it was. Measured 2026-12-06 on the dev profile, on a note of paragraphs with bold, italic and links, a key plus building the view plus laying it out and drawing it with the widget state kept between frames: 13 KB 5.7 ms before and 1.2 ms after, 51 KB 10 ms before and 4.7 ms after, 194 KB 66 ms before and 16 ms after. The causes were parsing every line again to find its face (only the line being edited needs it), and a drawn piece for every word. Drawing only the lines on screen would make it flat, and it is not done: a scroll never goes through `update` or rebuilds the view, so the page does not know which lines are on screen, and every line's height has to be exactly right or the page jumps. A way in would be a widget that reports its visible range and asks for a rebuild only when the range leaves the lines that were built.
 - A save still rewrites the whole sealed log and rebuilds the projection from the verified events. It is 30 ms at a thousand notes. An append-only layout needs a new store format and a nonce scheme, and so an ADR.
-- The search index is rebuilt in full after any change, 65 ms at a thousand notes. Updating only the notes that changed would remove that.
+- The search index is written in full once for each run of the program, the first time a search is made, and after that only the notes whose text changed are removed and written again (`index::sync_rows`). A first search after opening a folder still costs the 65 ms at a thousand notes. Keeping the index across runs needs a digest of each note stored in the index file.
 - A first load verifies every signature, 80 µs each. That is once per run.
 
 ## Merge and protocol

@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — typing in a long note, and the search index, got cheaper
+
+A key in a 194 KB note went from about 66 ms to 16 ms, by not parsing every line again to find its face and by drawing a paragraph as a few spans instead of one for every word. The search index no longer rewrites every note after a change: it removes and writes again only the notes whose text changed. Drawing only the lines on screen is not done, and the reason is in `docs/open-items.md`.
+
 ## 2026-12-06 — a page fades in, and motion can be turned off
 
 A tab change fades the page in over 140 ms. Settings has a Movement choice (System, On, Off); System follows the computer's less-motion option, through a new `Host::reduces_motion` with a default of "not reduced". Hover fades were left out on purpose.

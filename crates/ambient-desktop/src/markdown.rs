@@ -772,7 +772,20 @@ fn line_block<'a>(
     } else {
         local_win.start.min(line.len())
     };
-    let look = look_at(line, probe, carry, at_start, dark);
+    // Only the line the word is open on has a face of its own to wrap by. For every other line
+    // the face is the line's, and parsing it again here cost most of what a long note took.
+    let look = if active {
+        look_at(line, probe, carry, at_start, dark)
+    } else {
+        Look {
+            size,
+            font,
+            color: None,
+            strike: false,
+            underline: false,
+            background: None,
+        }
+    };
     let ranges = wrap_ranges(
         line,
         width,
@@ -2616,7 +2629,7 @@ fn quiet_line(
     let size = shown
         .iter()
         .fold(body_px(), |size, piece| size.max(piece.look.size));
-    let drawn = rich_of(&shown, true, false, false);
+    let drawn = rich_of(shown.clone(), true, false, false);
     let body = if quote_end(line).is_some() {
         quote_row(drawn, size, dark)
     } else {
@@ -3787,6 +3800,10 @@ fn wiki_missing(line: &str, start: usize, end: usize) -> bool {
 
 fn spell_look(text: &str, mut look: Look) -> Look {
     if look.underline || look.font == Font::MONOSPACE {
+        return look;
+    }
+    // Most notes have nothing misspelled, and then there is nothing to look up.
+    if MISSPELLINGS.with(|slot| slot.borrow().is_empty()) {
         return look;
     }
     let Some(key) = spell_key(text) else {
@@ -5082,7 +5099,7 @@ fn abs_pos(text: &str, start: usize, pos: text_editor::Position) -> text_editor:
     byte_pos(text, byte.min(text.len()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Look {
     size: f32,
     font: Font,
@@ -5301,6 +5318,29 @@ fn pieces_ready(
             piece.look.font = Font::MONOSPACE;
         }
     }
+    merge_pieces(out)
+}
+
+/// Letters that are drawn alike and sit side by side in the source are one piece. Pieces are cut
+/// at each word so a misspelled one can be underlined, and most words are not, so a paragraph
+/// was drawn as a span for every word. A click finds its letter through a piece's origin, which
+/// is the same for the merged text as for the words.
+fn merge_pieces(pieces: Vec<Piece>) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::with_capacity(pieces.len().min(8));
+    for piece in pieces {
+        if let Some(last) = out.last_mut()
+            && last.literal
+            && piece.literal
+            && last.look == piece.look
+            && last.covers.end == piece.covers.start
+            && last.origin.saturating_add(last.text.len()) == piece.origin
+        {
+            last.text.push_str(&piece.text);
+            last.covers.end = piece.covers.end;
+        } else {
+            out.push(piece);
+        }
+    }
     out
 }
 
@@ -5484,11 +5524,16 @@ fn shade(pieces: Vec<Piece>, selected: Option<(usize, usize)>, paint: Color) -> 
     out
 }
 
-fn rich_of<'a>(pieces: &[Piece], fill: bool, listen: bool, dragging: bool) -> Element<'a, Message> {
+fn rich_of<'a>(
+    pieces: Vec<Piece>,
+    fill: bool,
+    listen: bool,
+    dragging: bool,
+) -> Element<'a, Message> {
     if pieces.is_empty() {
         return text("").size(body_px()).into();
     }
-    let (spans, size) = paint_spans(pieces);
+    let (spans, size) = paint_spans(&pieces);
     let mut rich = iced::widget::rich_text(spans)
         .size(size)
         .line_height(leading())
@@ -5501,7 +5546,7 @@ fn rich_of<'a>(pieces: &[Piece], fill: bool, listen: bool, dragging: bool) -> El
         rich = rich.wrapping(iced::advanced::text::Wrapping::None);
     }
     PageText {
-        pieces: pieces.to_vec(),
+        pieces,
         fill,
         listen,
         dragging,
@@ -5842,9 +5887,9 @@ fn active_line<'a>(
     };
     let gap = space().width(Length::Fill).height(look.size * leading());
     let inner = row![
-        rich_of(&prefix, false, false, false),
+        rich_of(prefix.clone(), false, false, false),
         edited,
-        rich_of(&suffix, false, false, false),
+        rich_of(suffix.clone(), false, false, false),
         gap
     ]
     .spacing(0)
@@ -5941,7 +5986,7 @@ fn settled_line(
     let size = shown
         .iter()
         .fold(body_px(), |size, piece| size.max(piece.look.size));
-    let text = rich_of(&shown, true, true, dragging);
+    let text = rich_of(shown, true, true, dragging);
     let lead = lead(line);
     let quoted = quote_end(line).is_some();
     let body = if quoted {
@@ -8806,6 +8851,43 @@ mod tests {
             .iter()
             .map(|piece| piece.text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn words_drawn_alike_are_one_piece_and_a_misspelled_one_stays_apart() {
+        let line = "plain words then **bold words** and zzquuxish here";
+        super::set_misspellings(std::sync::Arc::new(std::collections::BTreeSet::new()));
+        let clean = super::pieces_between(line, 0, 0..line.len(), Carry::default(), true, false);
+        // The same look side by side is one piece, so a paragraph is a few spans, not one a word.
+        let words = line.split_whitespace().count();
+        assert!(
+            clean.len() < words / 2,
+            "{} pieces for {words} words",
+            clean.len()
+        );
+        let drawn: String = clean.iter().map(|piece| piece.text.as_str()).collect();
+        assert_eq!(drawn, "plain words then bold words and zzquuxish here");
+        // Each piece knows where its first letter is in the source, and the letters line up.
+        for piece in clean.iter().filter(|piece| piece.literal) {
+            assert_eq!(
+                line.get(piece.origin..piece.origin + piece.text.len()),
+                Some(piece.text.as_str())
+            );
+        }
+        // A word the checker flagged is cut out and underlined, and the rest is still merged.
+        super::set_misspellings(std::sync::Arc::new(
+            ["zzquuxish".to_owned()].into_iter().collect(),
+        ));
+        let marked = super::pieces_between(line, 0, 0..line.len(), Carry::default(), true, false);
+        let under: Vec<&str> = marked
+            .iter()
+            .filter(|piece| piece.look.underline)
+            .map(|piece| piece.text.as_str())
+            .collect();
+        assert_eq!(under, ["zzquuxish"]);
+        let drawn: String = marked.iter().map(|piece| piece.text.as_str()).collect();
+        assert_eq!(drawn, "plain words then bold words and zzquuxish here");
+        super::set_misspellings(std::sync::Arc::new(std::collections::BTreeSet::new()));
     }
 
     #[test]
