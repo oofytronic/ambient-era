@@ -4,7 +4,7 @@ For the next agent. Written 2026-11-20 at the end of a long working session with
 
 ## State
 
-- v0.1 is declared. It is notes on one computer, in the Linux window (Aerodash, `crates/ambient-desktop`). v0.2 is groups and sealed chat files on this computer. The second computer, a real 1:1, and the phone push are the end of v0.2 and have not been checked.
+- v0.1 is declared. It is notes on one computer, in the Linux window (Aerodash, `crates/ambient-desktop`). v0.2 (named 2026-12-09) is the window grown up on one computer: everything in the lists below. v0.3 is the relay, sync, and the network, with groups and sealed chat files that are already built on this computer. The second computer, a real 1:1, and the phone push are the end of v0.3 and have not been checked.
 - `test` is the working branch. `trunk` is fast-forwarded to it after each batch the owner approves. Only fast-forward `trunk` when asked. Do not make other branches. Version is 0.1.0 and untagged.
 - No display was available in any session so far. Every window behavior is covered by state and pure-function tests, never by eyes. When the owner reports a visual problem, believe them over the tests.
 
@@ -59,7 +59,7 @@ This is the part most likely to be misread, so it is spelled out. The notes UI n
 2. **Groups**, which are tags. `Novel/Part 1` is a group inside `Novel`. Stored on the note's hidden tag line. The left list is built from them by `group_outline`. No new record type exists and none should: the owner asked for this specifically. See "One primitive" in [AGENTS.md](../AGENTS.md).
 3. **The graph**, a toggle at the top of the left panel: dots, lines, a color per top-level group.
 
-Do not confuse the word group here with a multi-member Space, which is what ARCHITECTURE and ROADMAP call a group, and which is v0.2 later. The first design nested notes under the note that linked them. It duplicated notes and was dropped. The earlier rule where a note with two or more links became a contents note with a chapter rail is gone. Read mode now belongs to a group: it reads the notes in the group in view, in title order. Links only reference; a count under the tags opens the panel that lists them.
+Do not confuse the word group here with a multi-member Space, which is what ARCHITECTURE and ROADMAP call a group, and which is v0.3 later. The first design nested notes under the note that linked them. It duplicated notes and was dropped. The earlier rule where a note with two or more links became a contents note with a chapter rail is gone. Read mode now belongs to a group: it reads the notes in the group in view, in title order. Links only reference; a count under the tags opens the panel that lists them.
 
 Notes in a group are ordered alphabetically and can be reordered by a drag on a grip. That order is the local file `order` and does not sync, on purpose, until the owner decides it should (it would need a record with a merge rule and an ADR).
 

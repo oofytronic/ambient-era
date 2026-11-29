@@ -2,13 +2,13 @@
 
 What this system promises, and what it refuses to promise. [VISION.md](VISION.md) §3 is the background. This page is the one to follow. If a doc, a UI string, or a comment claims more than the tier that has actually shipped, it is wrong. See the honest-claims rule in [AGENTS.md](AGENTS.md).
 
-**Status:** accepted with [ADR-0005](docs/adr/0005-private-space-encryption.md). v0.1 is one computer and promises the at-rest seal below. v0.2 is the first version in which events leave the device, and it targets T0 and T1.
+**Status:** accepted with [ADR-0005](docs/adr/0005-private-space-encryption.md). v0.1 is one computer and promises the at-rest seal below. v0.2 is still one computer and promises the same, no more. v0.3 is the first version in which events leave the device, and it targets T0 and T1.
 
 ## What we are protecting
 
 The owner's notes, and later the contents of private conversations, against a relay operator and a network observer who can read every byte the relay stores and every packet on the path. Also against that relay learning that a set of Spaces belong to one person.
 
-The first user is the owner. v0.1 is a desktop daily driver for that person on one computer. v0.2 adds a second computer and a few 1:1 conversations. Neither is a public network.
+The first user is the owner. v0.1 is a desktop daily driver for that person on one computer, and v0.2 is the same window grown up. v0.3 adds a second computer and a few 1:1 conversations. Neither is a public network.
 
 **What v0.1 promises.** The notes log is sealed on disk under a key derived from the root, and the root is in the key file. Someone who has the notes file and not the key file cannot read it. The key file is plain unless the owner set a passphrase, and then it is wrapped. The key file is not the OS keystore. There is nothing on the network to promise about, because v0.1 sends nothing off this computer. The window still starts a relay on `127.0.0.1` that only this computer can reach. A copy of the notes exists elsewhere only if the owner makes one with Back up in settings, by hand, or if the owner chose automatic backups (a new notebook is offered them in the welcome, and an older one has them off until chosen). An automatic backup is made only while the program is open, goes only where the owner said, and holds the key file exactly as a hand-made one does. The copy holds the key file, so it is as readable as the folder is. Anyone who gets it can read the notes unless the key file is wrapped. A lost disk is lost notes if no copy was made.
 
@@ -16,9 +16,9 @@ The first user is the owner. v0.1 is a desktop daily driver for that person on o
 
 | Tier | Promise | When it is honest to claim it |
 |:--|:--|:--|
-| **T0 Content** | A relay and a network observer cannot read the contents of a private Space. | v0.2, once events are sealed before they are uploaded. The code seals them already. |
-| **T1 Unlinkability** | There is no global user id on the wire. Contacts see pairwise pseudonyms. Mailbox addresses do not say whose they are, and the relay is not given a key that ties one person's Spaces together. | v0.2, by construction of identity and mailboxes. Not a claim about traffic analysis. |
-| **T2 Metadata minimization** | Sealed-sender submission, padded sizes, jittered timing, content-free push. | v0.2 through v0.5. Not v0.1. |
+| **T0 Content** | A relay and a network observer cannot read the contents of a private Space. | v0.3, once events are sealed before they are uploaded. The code seals them already. |
+| **T1 Unlinkability** | There is no global user id on the wire. Contacts see pairwise pseudonyms. Mailbox addresses do not say whose they are, and the relay is not given a key that ties one person's Spaces together. | v0.3, by construction of identity and mailboxes. Not a claim about traffic analysis. |
+| **T2 Metadata minimization** | Sealed-sender submission, padded sizes, jittered timing, content-free push. | v0.3 through v0.6. Not v0.1. |
 | **T3 Network anonymity** | The relay cannot see your IP. Tor or an equivalent, opt-in. | v0.8. |
 | **T4 Anti-coercion** | Duress PIN, hidden vaults, remote wipe. | After 1.0, if ever. |
 
@@ -33,7 +33,7 @@ Say these limits in the product when a person could reasonably think otherwise.
 - **When a note was changed.** A note event carries the advisory time its device's clock said, inside the sealed event, so only the members can read it. It is not an order, and a device with a wrong clock writes a wrong time. The relay does not see it.
 - **Someone who already received an event.** Removing a member, or expiring a share, stops future events. It does not erase plaintext a hostile client saved. The UI must not say "deleted everywhere" or "cannot be copied."
 - **A global passive adversary, a malicious relay that withholds or reorders blobs, or a network that blocks the relay.** Clients detect gaps. They do not pretend the relay is honest about delivery.
-- **Traffic analysis.** T1 means the protocol does not hand the relay a stable user id. It does not mean timing, volume, and IP addresses reveal nothing. The owner runs the relay in v0.2, so the relay operator is the owner.
+- **Traffic analysis.** T1 means the protocol does not hand the relay a stable user id. It does not mean timing, volume, and IP addresses reveal nothing. The owner runs the relay in v0.3, so the relay operator is the owner.
 - **The person's other devices, while those devices are still members.** They are supposed to read the Notes space.
 - **A public Space.** Public events are signed and readable. Do not describe them as end-to-end encrypted.
 

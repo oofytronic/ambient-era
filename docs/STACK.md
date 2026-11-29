@@ -243,6 +243,6 @@ Native feel matters most on mobile, but web is the fastest place to iterate, and
 3. iOS and Android clients on the same facade.
 4. Dioxus desktop, then iroh P2P (v0.8).
 
-Writing is a desktop and web experience first. The Dioxus client gets the full editor when creations land (v0.3); mobile starts with short notes, reading, commenting, and conversations, and gains long-form editing afterward.
+Writing is a desktop and web experience first. The Dioxus client gets the full editor when creations land (v0.4); mobile starts with short notes, reading, commenting, and conversations, and gains long-form editing afterward.
 
 The architecture is declared up front; only the build order is flexible.

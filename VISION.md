@@ -1,5 +1,8 @@
 # Vision: my take
 
+
+> **Version numbers here are the old ones.** On 2026-12-09 the work on the window became v0.2 and every later version up to v0.6 moved up by one. [ROADMAP.md](ROADMAP.md) has the current numbers.
+
 This is an independent read of the original plan (the thesis, landscape, stack and roadmap that the [README](README.md) summarizes). I agree with the destination and disagree with several of the paths to it. This document is deliberately opinionated: where I diverge I say why, and where I'm unsure I say what experiment would settle it.
 
 > **Aligned with [docs/STACK.md](docs/STACK.md) and the ADRs.** The stack and language positions here were revised after the first draft: Rust core and relay from day one, native SwiftUI and Jetpack Compose on mobile, and Dioxus for web and desktop. **MLS is not the current cipher.** [ADR-0005](docs/adr/0005-private-space-encryption.md) superseded every decision below that makes a private Space an MLS group. Where this document disagrees with an ADR or with STACK.md, the ADR or STACK.md wins.

@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-09 — the window's work is v0.2, and the network is v0.3
+
+The owner named the work on the window since v0.1 (notes, tasks, habits, menus, settings, speed, all on one computer) v0.2. The relay, sync, and network stage that was v0.2 is now v0.3, with the private groups, the sealed attachments, and content-free push that were beside it. The versions after it move up by one, which fills the empty v0.7: creations are v0.4, weave v0.5, self-host v0.6, and publish v0.7. Tor, the review, and 1.0 keep their numbers. Entries in this file written before today use the old numbers, and so do VISION.md and the session record, which are history. A new row in the ROADMAP says that pins, group order, habit check-ins, and the dictionary follow the notebook to a second computer only after the owner decides each, with an ADR first.
+
 ## 2026-12-09 — a right-press menu
 
 Notes, groups, tasks, habits, conversations, messages, and the writing have a menu on a right-press, and on a `⋯` under the pointer on a row. It replaces the hover buttons on rows, the three icons on a group, and the Copy button on a message. Every item is something the window already did.

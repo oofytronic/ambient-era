@@ -11,13 +11,13 @@ v0.1 is a desktop daily driver for one person on one computer:
 - Local search over the decrypted notes.
 - Nothing that needs a network.
 
-v0.1 does not promise a second device, a relay, or a conversation. They are built and tested, and they are v0.2:
+v0.1 does not promise a second device, a relay, or a conversation. They are built and tested, and they are v0.3:
 
 - One Notes space containing that person's devices.
 - One conversation space per contact, sealed to per-contact keys.
 - A relay that stores opaque blobs addressed by random mailbox ids.
 
-v0.1 and v0.2 do not include groups beyond a 1:1 until the 1:1 is in use, and do not include public Spaces, phone push before a phone client, Tor, payments, a CRDT library, or a running agent. Do not scaffold those "so they exist." Reserved names in the specs are rejected on purpose. [ROADMAP.md](ROADMAP.md) has the order.
+v0.1 through v0.3 do not include groups beyond a 1:1 until the 1:1 is in use, and do not include public Spaces, phone push before a phone client, Tor, payments, a CRDT library, or a running agent. Do not scaffold those "so they exist." Reserved names in the specs are rejected on purpose. [ROADMAP.md](ROADMAP.md) has the order.
 
 ## One primitive
 
@@ -26,7 +26,7 @@ A Space is the only membership model: a membership list plus the merge of its me
 Anything new is one of these, and not a third mechanism:
 
 - A Space of this same kind (a notebook is the owner's devices, a 1:1 is two members, a later group is N members, a later creation is its own Space).
-- A capability grant on a Space (narrowed, expiring, revocable access). That grant is v0.4, not a new protocol invented beside Spaces.
+- A capability grant on a Space (narrowed, expiring, revocable access). That grant is v0.5, not a new protocol invented beside Spaces.
 - A copy. Putting note text into a chat copies the Markdown into a `msg.put`. The contact does not join the Notes space. The citation grants no key and no later edits.
 
 Do not add a per-share Space type, a second access list, or a "deleted everywhere" promise. Revocation stops future seals. It does not pull back plaintext a member already opened. See [THREAT_MODEL.md](THREAT_MODEL.md).

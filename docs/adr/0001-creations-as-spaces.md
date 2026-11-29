@@ -33,14 +33,14 @@ Creations (books, series, newsletters, note collections) need to be written priv
 
 - Revocation of shares and removed readers is best-effort. It relies on honest clients purging and relays deleting. Nothing stops a screenshot or a modified client, so the UI promises "stops access and asks devices to remove it", never "can't be copied". Per-share flags such as no-export are enforced by honest clients only.
 - Read-only is enforced by the signed member and role log, not by cryptography. Every member holds the keys, and every client ignores events from members without the right role. A reader can still leak what they can read. This is the same limit as any shared document, and the UI should say so.
-- The capability model (v0.4) is the foundation of the social layer, not a separate feature.
+- The capability model (v0.5) is the foundation of the social layer, not a separate feature.
 - Social features map onto the same ladder: follow is a subscription to a public Space; a subscriber list is reader membership; a community is a Space with roles; later paid or gated reading is a token-gated read grant.
 - Multi-writer editing needs concurrent-merge support in the document layer and a collaborative editor binding. It is a larger piece than reading and commenting.
 
 ## Staging (proposed)
 
-- **v0.3:** single author.
-- **v0.4:** snapshot, live read, and comment; the capability API.
+- **v0.4:** single author.
+- **v0.5:** snapshot, live read, and comment; the capability API.
 - **Later milestone:** write access. Asynchronous co-writing (edit separately, merge) first, live presence and cursors afterward. Schedule to be decided.
 
 ## Open questions

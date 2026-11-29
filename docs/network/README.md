@@ -1,6 +1,6 @@
 # Connection
 
-The network track inside this repo. It is v0.2 work. The notebook is the app, and v0.1 is that notebook on one computer. This is how a device reaches another device.
+The network track inside this repo. It is v0.3 work. The notebook is the app, and v0.1 is that notebook on one computer. This is how a device reaches another device.
 
 The protocol of a network is already here: an identity, a Space, sealed logs, and a mailbox id that is the only capability. What is not here is a connection. The relay on this computer is cleartext, in memory, and the window only dials itself. Two folders on one machine is not a network.
 
@@ -47,7 +47,7 @@ Build in this order. Do not start the later rows to make the demo more impressiv
 | 6 | Advanced, not the first screen | Done. The address fields are behind Advanced on the globe card. This computer, a pin, and a backup. No address on the notes screen. |
 | 7 | The replacement test | One relay from the list is up, with TLS and a disk. A second computer, with no address typed, receives a note and a chat line. Stop that relay. The next one on the list receives a re-send. The note arrives again. The first operator never saw plaintext. |
 
-**Exit.** The owner uses a second computer for real notes and one 1:1, with one relay turned off in the middle, and does not type an address to recover. This is the last check of v0.2, not a gate in front of groups. A green test is not the exit.
+**Exit.** The owner uses a second computer for real notes and one 1:1, with one relay turned off in the middle, and does not type an address to recover. This is the last check of v0.3, not a gate in front of groups. A green test is not the exit.
 
 Polling with get is enough. Subscribe stays required for a conforming relay and optional for the client.
 
@@ -90,7 +90,7 @@ Not permission to start.
 | Later | What changes | What it must not become |
 |:--|:--|:--|
 | More than one relay at once | The client writes to more than one, so one outage needs no re-send | A relay-to-relay protocol |
-| One-command self-host | The advanced path is a command, not a guide. This is the v0.5 row | A hosted service as the only way to sync |
+| One-command self-host | The advanced path is a command, not a guide. This is the v0.6 row | A hosted service as the only way to sync |
 | Paid operators | Someone who wants a relay pays the operator. Reputation is uptime | A token. An account. An obligation to run a server at home |
 | Bootstrap that can die | The introduction list can be replaced out of band. The protocol works after it is gone | A directory that is the only way in |
 | Direct connections, then Tor | Behind the transport trait, when both peers are reachable. Anonymity is not claimed before Tor ships | A rewrite of the mailbox |
