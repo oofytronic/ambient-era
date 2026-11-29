@@ -720,6 +720,17 @@ fn the_settings_links_find_their_sections_in_order() {
 /// the controls were pressed together.
 #[test]
 fn the_bar_over_a_page_keeps_its_ends_with_the_left_panel_shown_or_hidden() {
+    // Every box in a band of the window, as where it starts and ends across, and how wide it is.
+    fn boxes(node: &Node, at: Point, band: (f32, f32), out: &mut Vec<(f32, f32)>) {
+        let b = node.bounds();
+        let (x, y) = (at.x + b.x, at.y + b.y);
+        if y >= band.0 && y + b.height <= band.1 && b.width > 0.0 {
+            out.push((x + b.width, b.width));
+        }
+        for child in node.children() {
+            boxes(child, Point::new(x, y), band, out);
+        }
+    }
     let _turn = super::tests_support::one_at_a_time();
     let (mut app, dir) = app_in("headless-bar-ends");
     let size = Size::new(1400.0, 760.0);
@@ -733,17 +744,6 @@ fn the_bar_over_a_page_keeps_its_ends_with_the_left_panel_shown_or_hidden() {
         others: vec!["aabbccdd11".to_owned()],
     }];
     let mut screen = Headless::new();
-    // Every box in a band of the window, as where it starts and ends across, and how wide it is.
-    fn boxes(node: &Node, at: Point, band: (f32, f32), out: &mut Vec<(f32, f32)>) {
-        let b = node.bounds();
-        let (x, y) = (at.x + b.x, at.y + b.y);
-        if y >= band.0 && y + b.height <= band.1 && b.width > 0.0 {
-            out.push((x + b.width, b.width));
-        }
-        for child in node.children() {
-            boxes(child, Point::new(x, y), band, out);
-        }
-    }
     for open in [Message::ShowNotes, Message::ShowTasks, Message::ShowChat] {
         let mut ends = Vec::new();
         for show_list in [true, false] {
