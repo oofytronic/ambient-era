@@ -33,6 +33,18 @@ The owner kept building features on `test`, with a request list and a reply for 
 - **Backups.** `backups.rs`: automatic backups, keep the last N, advice about where copies go, and a failure that waits for a decision in a small box at the corner of the window.
 - **Headless tests.** `headless.rs` draws and clicks real frames on the software renderer at every width. Add anything new that opens or shows to its sweep.
 
+### 2026-12-03 to 2026-12-06
+
+- **Layout.** The right panel on a note is one panel. Each tab has its own bar (`tab_bar`), and Aerodash and the window's message are in the left panel. Settings, the light and dark switch, and the status mark are at the bottom of the left panel, and a pill at the lower left holds the status when the panel is hidden. A bar is one line when its page is 700 pixels or more, else two (`BAR_ONE_ROW`). `headless.rs` has a sweep of six crowded screens at every width.
+- **Graph.** Drawn as large as the page allows (up to four times), packed for the window's shape (`graph_aspect`), and packed again when the shape changes a lot.
+- **Spelling.** A Spelling card in Settings lists the personal words. Words with accents are never judged.
+- **Keyboard.** Alt with Up or Down steps through notes and chats. The palette (`fixed_actions`) reaches every action that has a button.
+- **Motion.** A tab change fades the page in (`veil`, `FADE`). Settings, Appearance has a Movement choice that follows the system (`Host::reduces_motion`).
+- **Speed.** `merge_pieces` and no re-parse of every line on each key: 194 KB went from about 66 ms to 16 ms a key. The search index changes only the notes that changed (`index::sync_rows`). Drawing only the visible lines is not done, and why is in `open-items.md`.
+- **Mac items.** `design/tokens/tokens.json` with a test that keeps the Linux constants the same, `ambient_cli::random_name` in place of `/dev/urandom`, and the `[[` suggestions float under the line (`anchored_under`).
+
+The desktop crate had 284 tests at the end of this stretch, and nothing has been seen in a window.
+
 Things the owner has said, so they are not asked again: the web version is wanted after the Linux window and the Mac app. Tasks should grow to be very feature-heavy, with advanced task management. Import from other apps waits for the work on moving people over. Items 24 to 26 (spelling, accessibility, transitions) are the next ones, and the owner revises the plan before they start.
 
 The gates here are `cargo` commands, since `just`, `cargo-nextest`, and `cargo-deny` were not installed. The desktop crate had 261 tests at the end of this stretch. Nothing has been seen in a window.

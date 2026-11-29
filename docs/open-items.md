@@ -27,7 +27,7 @@ These are not for an agent to settle.
 
 ## Asked for, not built (2026-11-20, second list)
 
-- **Transitions between tabs, and on hover.** Only focus mode eases. Iced has no animation layer: a tab change would need the old view kept to fade out, and a hover color would need a widget that holds its own state. Both are a small widget each.
+- **Transitions.** A tab change now fades the page in, and motion can be turned off (see Motion above). Hover has no fade, on purpose: Iced buttons keep no state of their own. Opening a sheet or a card does not ease in.
 - **The tag field with nothing typed** offers nothing. There is no focus event on a text field to show the list on. Typing one letter shows it.
 - **A scroll speed setting.** The wheel follows a page step now. Nothing reads a system wheel setting, because Linux has none to read: the system sends the notches already scaled or it does not.
 
@@ -89,7 +89,7 @@ No layout here has been seen in a real window. The width checks measure the layo
 - **The palette and quick capture keys work only while the window has focus.** A system-wide hotkey needs a platform service the project does not have yet.
 - **A template fills nothing but `{{date}}`.** There is no time, no ask-for-a-title, no cursor placeholder.
 - **A pin is on this computer only.** A second computer has its own pins. If pins should follow the notebook, that is saved data and needs a decision.
-- **Tasks are meant to grow a lot** (habits, advanced task management). That is a wish, not a plan. Nothing is started.
+- **Tasks are meant to grow a lot** (habits, advanced task management). Habits have a first phase (see Habits below), and tasks have a Today view, priority, subtasks, snooze, and plain-language adding. The rest of advanced task management (a sort by priority, saved filters, a week or timeline view, reminders, a count on a parent task in the note) is a wish, not a plan.
 
 ## Link, rename, graph, and the note panel
 
@@ -108,7 +108,7 @@ No layout here has been seen in a real window. The width checks measure the layo
 - **A repeating task with subtasks** repeats the task line only. Its done subtasks stay done.
 - **Priority is not a sort order yet.** It shows and can be set. The list is still ordered by day.
 - **A parent task does not show its `1/3` in the note,** only in the Tasks tab. Drawing it in the line is not done.
-- **Habits are not started.** See the discussion in the session notes: where check-ins live is a decision to make first.
+- **Habits have a first phase only.** Check-ins live in a local file, which is the open decision. See Habits below.
 
 ## Habits
 
