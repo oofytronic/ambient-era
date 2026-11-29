@@ -49,9 +49,9 @@ These are not for an agent to settle.
 See [platforms.md](platforms.md).
 
 - **`MacHost` has never been run on a Mac.** It is written from documentation and compiles. Its path rule and its dark-mode reading are tested as plain functions. The commands (`open`, `defaults`, `osascript`) are not.
-- **`/dev/urandom`** in `files.rs` should be `getrandom`.
+- **Random names** come from `ambient_cli::random_name` (`getrandom`), the same call on every platform. The last `/dev/urandom` read, in `files.rs`, is gone.
 - **The `Host` trait lives in `ambient-cli`.** It should move to `ambient-core` when that facade exists, and a native shell should implement it through UniFFI.
-- **The shared design system** (the same colors, type sizes, spacing, and icon sizes for every UI) is undecided and not started.
+- **The shared design system** is started as data: `design/tokens/tokens.json` holds the colors of both themes, the group colors, type sizes, line widths, breakpoints, spacing, and motion times, and a test fails if the Linux window's constants and the file differ. Not done: a generator (STACK.md plans Rust, Swift, and Kotlin output), the colors of the marks in a note, the small control sizes, and the icon set.
 
 ## Tasks and dates, not built
 
@@ -72,8 +72,8 @@ See [platforms.md](platforms.md).
 No layout here has been seen in a real window. The width checks measure the layout headlessly: nothing runs past the right edge in the crowded screens, and bars keep to a line or two. They do not say a screen looks good, and a long word, a large system font, or a language with longer words has not been tried.
 
 - **Nothing here was seen.** The layout was reasoned from the code and checked only by building every screen at nine widths with every popup open. An overflow, a card too tall for a short window, a menu in the wrong place, or a popup that is never drawn will not show in a test: the last of those happened, see [HISTORY.md](../HISTORY.md). `headless.rs` now lays out, draws, and clicks real frames without a window, and checks that popups exist and close and that nothing runs past the right edge. It does not rasterize, so how things look is still only seen by looking. Look at 1019, 760, 600, and 420 pixels first.
-- **`[[` suggestions in a note** still sit in the flow and move the page while typing. They could float at the caret.
-- **Panels do not slide.** The panel on the right comes in as a sheet at once, and the focus mode's slide is the only animation.
+- **`[[` suggestions in a note** float under the line being typed in, left edge of the writing, and no longer move the page. They are under the line, not at the caret itself, because the page does not know where the caret is on screen: the scroll offset never reaches `update`.
+- **Panels do not slide.** The panel on the right comes in as a sheet at once. The focus mode's slide and the fade when a tab changes are the only animation.
 - **A card taller than a short window** is cut, not scrolled, except the task views and the chat chooser, which scroll.
 - **Settings, the invite page, and the chat list** were looked at only as far as the widths above. They have not been combed for spacing.
 

@@ -9111,10 +9111,15 @@ impl App {
                 .then_with(|| left.title.cmp(&right.title))
         });
         if matches.is_empty() {
-            return text("No note with that name yet. Close the link and it stays unresolved.")
-                .size(12)
-                .color(ink.muted)
-                .into();
+            return container(
+                text("No note with that name yet. Close the link and it stays unresolved.")
+                    .size(12)
+                    .color(ink.muted),
+            )
+            .padding(10)
+            .width(280)
+            .style(card_style)
+            .into();
         }
         let mut list = column![].spacing(2).width(Fill);
         for note in matches {
@@ -10232,10 +10237,6 @@ impl App {
             if !self.compact() {
                 page = page.push(self.format_slot());
             }
-            if let Some((_, query)) = markdown::open_wiki(&self.body.text(), self.body.caret_byte())
-            {
-                page = page.push(self.link_menu(&query));
-            }
             if !self.proof_warning.is_empty() && !focused {
                 page = page.push(
                     text(self.proof_warning.clone())
@@ -10265,12 +10266,16 @@ impl App {
         markdown::set_known_links(self.known_links.clone());
         markdown::set_misspellings(Arc::clone(&self.misspellings));
         let dragging = self.pointer_down && self.drag_from.is_some();
+        // The note suggestions while a `[[` is open float under the line being typed in.
+        let menu = markdown::open_wiki(&self.body.text(), self.body.caret_byte())
+            .map(|(_, query)| self.link_menu(&query));
         let page = markdown::view(
             &self.body,
             self.is_dark(),
             dragging,
             self.writing_width(),
             self.spotlight && self.focused(),
+            menu,
         );
         let Some((y, height)) = (!dragging)
             .then(|| self.body.selection_origin(self.writing_width()))
@@ -17408,6 +17413,23 @@ fn anchored<'a>(
         anchor: anchor.into(),
         card,
         dismiss,
+        under: false,
+    }
+    .into()
+}
+
+/// `card` floating under the left edge of `anchor`, a line of the page being typed in. A press
+/// elsewhere is not taken: it goes to the page, which closes the card by moving the caret. The
+/// press that is on the card is the card's.
+fn anchored_under<'a>(
+    anchor: impl Into<Element<'a, Message>>,
+    card: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    Anchored {
+        anchor: anchor.into(),
+        card,
+        dismiss: Message::FieldDone,
+        under: true,
     }
     .into()
 }
@@ -17416,6 +17438,9 @@ struct Anchored<'a> {
     anchor: Element<'a, Message>,
     card: Option<Element<'a, Message>>,
     dismiss: Message,
+    /// Left edges together and presses elsewhere left alone, instead of right edges together and
+    /// a press elsewhere closing it.
+    under: bool,
 }
 
 impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Anchored<'_> {
@@ -17538,6 +17563,7 @@ impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Anchored
             card,
             tree: card_tree,
             dismiss: self.dismiss.clone(),
+            under: self.under,
         }));
         let mut layers = Vec::new();
         if let Some(layer) = anchor_overlay {
@@ -17560,6 +17586,7 @@ struct CardOverlay<'a, 'b> {
     card: &'b mut Element<'a, Message>,
     tree: &'b mut iced::advanced::widget::Tree,
     dismiss: Message,
+    under: bool,
 }
 
 impl iced::advanced::Overlay<Message, Theme, iced::Renderer> for CardOverlay<'_, '_> {
@@ -17581,7 +17608,11 @@ impl iced::advanced::Overlay<Message, Theme, iced::Renderer> for CardOverlay<'_,
             ),
         );
         let size = node.size();
-        let mut x = self.anchor.x + self.anchor.width - size.width;
+        let mut x = if self.under {
+            self.anchor.x
+        } else {
+            self.anchor.x + self.anchor.width - size.width
+        };
         let mut y = self.anchor.y + self.anchor.height + 4.0;
         if x < 8.0 {
             x = 8.0;
@@ -17613,7 +17644,7 @@ impl iced::advanced::Overlay<Message, Theme, iced::Renderer> for CardOverlay<'_,
         );
         let on_card = cursor.is_over(layout.bounds());
         let on_anchor = cursor.is_over(self.anchor);
-        if press && !on_card && !on_anchor {
+        if press && !on_card && !on_anchor && !self.under {
             shell.publish(self.dismiss.clone());
             shell.capture_event();
             return;
@@ -21694,6 +21725,103 @@ mod app_tests {
         let (again, _) = App::at(dir.clone());
         assert!(again.my_words.contains("zzquuxword"));
         super::markdown::set_personal_words(&[]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `#RRGGBB` for a color.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn hex(color: iced::Color) -> String {
+        let byte = |channel: f32| (channel * 255.0).round() as u8;
+        format!(
+            "#{:02X}{:02X}{:02X}",
+            byte(color.r),
+            byte(color.g),
+            byte(color.b)
+        )
+    }
+
+    #[test]
+    fn design_tokens_match_the_window() {
+        use super::profile::{Density, WriteSize, WriteWidth};
+        let tokens = include_str!("../../../design/tokens/tokens.json");
+        let has = |key: &str, value: String| {
+            let line = format!("\"{key}\": {value}");
+            assert!(tokens.contains(&line), "tokens.json has no `{line}`");
+        };
+        let quoted = |value: String| format!("\"{value}\"");
+        for (name, dark) in [("dark", true), ("light", false)] {
+            let ink = super::Ink::from_dark(dark);
+            for (key, color) in [
+                ("bg", ink.bg),
+                ("text", ink.text),
+                ("muted", ink.muted),
+                ("accent", ink.accent),
+                ("on_accent", ink.on_accent),
+                ("surface", ink.surface),
+                ("hairline", ink.hairline),
+                ("field", ink.field),
+            ] {
+                // A color is the same name in both themes, so look in the theme's own block.
+                let block = tokens
+                    .split_once(&format!("\"{name}\": {{"))
+                    .and_then(|(_, rest)| rest.split_once('}'))
+                    .map_or("", |(inside, _)| inside);
+                let line = format!("\"{key}\": \"{}\"", hex(color));
+                assert!(block.contains(&line), "{name}: tokens.json has no `{line}`");
+            }
+        }
+        for shade in super::GRAPH_SHADES {
+            assert!(
+                tokens.contains(&quoted(hex(shade))),
+                "group color {}",
+                hex(shade)
+            );
+        }
+        has("overdue", quoted(hex(super::OVERDUE)));
+        let px = |value: f32| format!("{value}");
+        has("body_size_small", px(WriteSize::Small.px()));
+        has("body_size_medium", px(WriteSize::Medium.px()));
+        has("body_size_large", px(WriteSize::Large.px()));
+        has("body_size_largest", px(WriteSize::Largest.px()));
+        has(
+            "leading_comfortable",
+            format!("{}", Density::Comfortable.leading()),
+        );
+        has("leading_compact", format!("{}", Density::Compact.leading()));
+        has("line_width_narrow", px(WriteWidth::Narrow.px()));
+        has("line_width_medium", px(WriteWidth::Medium.px()));
+        has("line_width_wide", px(WriteWidth::Wide.px()));
+        has("bar_one_row_from", px(super::BAR_ONE_ROW));
+        has("context_width", px(super::CONTEXT_WIDTH));
+        has("fade_ms", super::FADE.as_millis().to_string());
+        has("slide_ms", super::SLIDE.as_millis().to_string());
+        // Sizes that depend on the window's width.
+        let dir = folder("tokens");
+        let mut app = open_app(&dir);
+        let at = |app: &mut App, width: f32| {
+            let _ = app.update(Message::Resized(iced::Size::new(width, 800.0)));
+        };
+        at(&mut app, 719.0);
+        assert!(app.compact());
+        at(&mut app, 720.0);
+        assert!(!app.compact());
+        has("compact_below", "720".to_owned());
+        at(&mut app, 1019.0);
+        assert!(!app.side_by_side_context());
+        at(&mut app, 1020.0);
+        assert!(app.side_by_side_context());
+        has("context_beside_from", "1020".to_owned());
+        at(&mut app, 1039.0);
+        has("side_width_narrow", px(app.side_width()));
+        at(&mut app, 1040.0);
+        has("side_width_wide", px(app.side_width()));
+        has("side_width_wide_from", "1040".to_owned());
+        at(&mut app, 600.0);
+        has("gutter_compact", px(app.gutter_x()));
+        at(&mut app, 900.0);
+        has("gutter_medium", px(app.gutter_x()));
+        at(&mut app, 1400.0);
+        has("gutter_wide", px(app.gutter_x()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

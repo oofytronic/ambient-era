@@ -23,7 +23,7 @@ use iced::widget::text_editor::{self, Action};
 use iced::widget::{checkbox, column, container, row, rule, space, text};
 use iced::{Background, Color, Element, Font, Length, Padding, Size, Theme};
 
-use super::{Message, binding, editor_style, serif};
+use super::{Message, anchored_under, binding, editor_style, serif};
 
 pub(super) struct NoteBody {
     editor: text_editor::Content,
@@ -667,13 +667,15 @@ impl NoteBody {
     }
 }
 
-pub(super) fn view(
-    body: &NoteBody,
+pub(super) fn view<'a>(
+    body: &'a NoteBody,
     dark: bool,
     dragging: bool,
     measure: f32,
     spotlight: bool,
-) -> Element<'_, Message> {
+    menu: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let mut menu = menu;
     let text = body.text();
     let (win_start, win_end) = body.live_at.unwrap_or((0, 0));
     let active = byte_pos(&text, win_start.min(text.len())).line;
@@ -698,7 +700,7 @@ pub(super) fn view(
         // from the top every time.
         let base = next_base;
         next_base = base.saturating_add(line.len()).saturating_add(1);
-        page = page.push(line_block(
+        let block = line_block(
             body,
             line,
             index,
@@ -714,7 +716,14 @@ pub(super) fn view(
             index == active,
             win_start,
             win_end,
-        ));
+        );
+        // The line being typed in always has the wrapper, with a card in it or not, so opening
+        // the menu does not change the tree under the caret.
+        page = page.push(if index == active {
+            anchored_under(block, menu.take())
+        } else {
+            block
+        });
     }
     page = page.push(press_at(space().height(48).into(), text.len(), dragging));
     Release { child: page.into() }.into()
@@ -8851,6 +8860,20 @@ mod tests {
             .iter()
             .map(|piece| piece.text.as_str())
             .collect()
+    }
+
+    #[test]
+    fn the_heading_sizes_match_the_design_tokens() {
+        let tokens = include_str!("../../../design/tokens/tokens.json");
+        for level in 1_u8..=6 {
+            let line = format!(
+                "\"heading_{level}_at_medium\": {}",
+                super::heading_px(level)
+            );
+            assert!(tokens.contains(&line), "tokens.json has no `{line}`");
+        }
+        let gap = format!("\"line_gap\": {}", super::LINE_GAP);
+        assert!(tokens.contains(&gap), "tokens.json has no `{gap}`");
     }
 
     #[test]

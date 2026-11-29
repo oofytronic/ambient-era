@@ -1467,6 +1467,23 @@ fn unix_now() -> Option<u64> {
     u64::try_from(elapsed.as_millis()).ok()
 }
 
+/// Sixteen random lowercase hex characters, to name a file with. From the system's random
+/// source, by `getrandom`, so it is the same call on every platform.
+///
+/// # Errors
+///
+/// Returns [`CliError`] when the system has no random source to give.
+pub fn random_name() -> Result<String, CliError> {
+    use std::fmt::Write as _;
+    let mut bytes = [0_u8; 8];
+    getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
+    let mut out = String::with_capacity(16);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
 fn random_note() -> Result<[u8; 32], CliError> {
     let mut bytes = [0_u8; 32];
     getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
@@ -1833,5 +1850,21 @@ mod tests {
         want.sort();
         assert_eq!(titles, want);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn a_random_name_is_sixteen_hex_characters_and_not_the_same_twice() {
+        let first = super::random_name().expect("random");
+        let second = super::random_name().expect("random");
+        assert_eq!(first.len(), 16);
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        assert_ne!(first, second);
     }
 }

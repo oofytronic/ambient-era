@@ -1023,3 +1023,58 @@ fn a_page_fading_in_is_drawn_without_covering_the_left_panel_or_running_over() {
     screen.draw(&app, size);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// How far down each single line of text in the middle of the window is, from the top: the
+/// title, then the lines of writing.
+fn line_ys(screen: &mut Headless, app: &App, size: Size) -> Vec<i32> {
+    #[allow(clippy::cast_possible_truncation)]
+    fn find(node: &Node, at: Point, out: &mut Vec<i32>) {
+        let b = node.bounds();
+        let (x, y) = (at.x + b.x, at.y + b.y);
+        if b.width > 250.0 && (18.0..34.0).contains(&b.height) && y > 60.0 && x > 200.0 {
+            out.push(y as i32);
+        }
+        for child in node.children() {
+            find(child, Point::new(x, y), out);
+        }
+    }
+    let (root, _) = screen.layout(app, size);
+    let mut found = Vec::new();
+    find(&root, Point::ORIGIN, &mut found);
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
+/// The note suggestions after `[[` float over the page. They used to sit in the flow above it
+/// and move the writing down while typing.
+#[test]
+fn the_link_suggestions_float_and_do_not_move_the_page() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-link-menu");
+    let size = Size::new(1400.0, 800.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1400.0);
+    app.catalog = vec![summary("alpha", &[]), summary("beta", &[])];
+    let _ = app.update(Message::NewNote);
+    let text = "First line of writing\n\nsee [[al";
+    app.body.load(text);
+    let mut screen = Headless::new();
+    // The caret at the end of an open `[[`: the menu is up.
+    app.body.place_byte(text.len());
+    assert!(super::markdown::open_wiki(&app.body.text(), app.body.caret_byte()).is_some());
+    let open = line_ys(&mut screen, &app, size);
+    screen.draw(&app, size);
+    // The caret on the first line: no menu.
+    app.body.place_byte(2);
+    assert!(super::markdown::open_wiki(&app.body.text(), app.body.caret_byte()).is_none());
+    let closed = line_ys(&mut screen, &app, size);
+    assert!(open.len() >= 2, "{open:?}");
+    // The lines above the one being typed in are where they were.
+    assert_eq!(
+        open.iter().take(2).collect::<Vec<_>>(),
+        closed.iter().take(2).collect::<Vec<_>>(),
+        "the writing does not move when the menu opens"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

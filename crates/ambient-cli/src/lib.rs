@@ -27,7 +27,7 @@ pub use host::{
 pub use notes::{CliError, run};
 pub use session::{
     DELETED_BODY, DeletedNote, DeviceLine, NoteMeta, NoteSnap, NoteSummary, NoteVersion, Notebook,
-    ShownHead, ShownNote, clean_link, join_note_meta, join_note_tags, note_is_deleted,
+    ShownHead, ShownNote, clean_link, join_note_meta, join_note_tags, note_is_deleted, random_name,
     split_note_meta, split_note_tags,
 };
 

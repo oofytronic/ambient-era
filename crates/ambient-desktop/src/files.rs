@@ -4,7 +4,6 @@
 //! cites them. The sync seals those bytes to the other members. That is not
 //! a new record.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 const MARK: &str = "aerodash-file:";
@@ -328,17 +327,7 @@ fn extension(name: &str) -> String {
 }
 
 fn fresh_id() -> Result<String, String> {
-    let mut bytes = [0_u8; 8];
-    let mut file =
-        std::fs::File::open("/dev/urandom").map_err(|_| "Could not name the file.".to_owned())?;
-    file.read_exact(&mut bytes)
-        .map_err(|_| "Could not name the file.".to_owned())?;
-    let mut out = String::with_capacity(16);
-    for byte in bytes {
-        use std::fmt::Write as _;
-        let _ = write!(out, "{byte:02x}");
-    }
-    Ok(out)
+    ambient_cli::random_name().map_err(|_| "Could not name the file.".to_owned())
 }
 
 #[cfg(test)]

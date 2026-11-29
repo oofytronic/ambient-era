@@ -37,7 +37,9 @@ The host holds no notes, keys, or text. It is given a path or a link and answers
 ## What still ties the notebook to Linux, and what is left
 
 - **The time zone** is asked of `Host::time_zone`, which gives the bytes of a `TZif` file and a name. The Unix and Mac hosts read `/etc/localtime`. A host with no such file gives none, and the window uses UTC. A native shell can build the same bytes, or the window could take an offset table, if its system gives no file. The parser is `zone.rs` in the window and does not know where the bytes came from.
-- **`/dev/urandom`** names a file in `files.rs` (`fresh_id`). It works on macOS. It would not on Windows, and an iPhone app may not be allowed to open it. It should use `getrandom`, which `ambient-cli` already depends on.
+- **Random names** (`files.rs`, `fresh_id`) come from `ambient_cli::random_name`, which uses `getrandom`, so nothing opens `/dev/urandom` any more.
+- **Design values** for a new UI are in `design/tokens/tokens.json`: read it, do not copy numbers out of the Rust. A test keeps the Linux window and the file the same.
+- **Motion:** `Host::reduces_motion` says whether the system asks for less movement (the default is `None`, which is not reduced). The Unix and Mac hosts answer it. A new host should too.
 - **`ambient-cli` is a client library, not the core.** [ARCHITECTURE.md](../ARCHITECTURE.md) plans an `ambient-core` facade with `ambient-ffi` (UniFFI) over it for Swift and Kotlin. That crate is an empty scaffold. When it is built, the `Host` trait should move there, and a native shell should implement it as a UniFFI callback interface. Nothing is built for that yet.
 - **The window is Linux-only and untouched.** Its fonts are bundled, so those carry over, but nothing in it has been tried on another system.
 - **A shared design system** is not started. The plan is that every UI looks alike though built differently, which needs the colors, type sizes, spacing, and icon sizes to be written down once as plain values and read by each UI. Today they are constants in `main.rs`. That is the next thing to decide, not the next thing to build.

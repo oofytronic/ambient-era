@@ -123,7 +123,7 @@ The same facade is the **capability API** that the local agent and, later, mini-
 - The owner has decided it comes after the Linux window and the Mac app, and that it is to be taken seriously then. See the roadmap. Do not let a change to a protocol crate break `just wasm-check` in the meantime.
 
 ### Design system
-Design tokens (color, type scale, spacing, radii, motion) live once in `design/tokens/` as data and generate Rust constants, Swift, and Kotlin. Components are implemented per platform with each platform's idiom; behavior and naming stay aligned through a short written component spec.
+Design tokens (color, type scale, spacing, radii, motion) live once in `design/tokens/` as data and generate Rust constants, Swift, and Kotlin. Today `design/tokens/tokens.json` exists and a test checks the Linux window's constants against it. The generator is not built. Components are implemented per platform with each platform's idiom; behavior and naming stay aligned through a short written component spec.
 
 ## 7. Platform realities
 
