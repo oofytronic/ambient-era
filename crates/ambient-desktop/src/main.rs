@@ -6800,34 +6800,50 @@ impl App {
     /// A note's bar: its title, its tags and link, the notes that link to and from it, and the
     /// button for writing with nothing else in view.
     fn note_bar(&self) -> Element<'_, Message> {
-        let mut bar = row![
-            container(
-                text_input("Title", &self.title_text)
-                    .id(iced::widget::Id::new("note-title"))
-                    .on_input(Message::TitleChanged)
-                    .on_submit(Message::TitleSubmit)
-                    .font(serif())
-                    .size(26)
-                    .padding([2.0, 0.0])
-                    .style(title_style),
-            )
-            .width(iced::Length::FillPortion(3)),
-            container(self.tag_chips()).width(iced::Length::FillPortion(4)),
-        ]
-        .spacing(16)
-        .align_y(iced::Alignment::Center)
-        .width(Fill);
+        let title = text_input("Title", &self.title_text)
+            .id(iced::widget::Id::new("note-title"))
+            .on_input(Message::TitleChanged)
+            .on_submit(Message::TitleSubmit)
+            .font(serif())
+            .size(26)
+            .padding([2.0, 0.0])
+            .style(title_style);
+        // What goes at the end of the title: the links, and the button for writing alone.
+        let mut tail = row![].spacing(12).align_y(iced::Alignment::Center);
         if let Some(line) = self.link_counts() {
-            bar = bar.push(line);
+            tail = tail.push(line);
         }
         if self.editing_note() {
-            bar = bar.push(mini_button(
+            tail = tail.push(mini_button(
                 mini_handle(Mini::Focus, self.is_dark()),
                 "Write without distractions",
                 Message::ToggleFocus,
             ));
         }
-        bar.into()
+        // Several tags need room of their own, so they have the line under the title.
+        if self.pane_inner() >= BAR_ONE_ROW && self.tags.len() <= 3 {
+            // Room for all of it on one line: the title, the tags beside it, and the end.
+            return row![
+                container(title).width(iced::Length::FillPortion(3)),
+                container(self.tag_chips()).width(iced::Length::FillPortion(4)),
+                tail,
+            ]
+            .spacing(16)
+            .align_y(iced::Alignment::Center)
+            .width(Fill)
+            .into();
+        }
+        // Not enough room: the title has the line with the end, and the tags have the one under.
+        column![
+            row![container(title).width(Fill), tail]
+                .spacing(12)
+                .align_y(iced::Alignment::Center)
+                .width(Fill),
+            self.tag_chips(),
+        ]
+        .spacing(6)
+        .width(Fill)
+        .into()
     }
 
     /// The Tasks bar: which view is open, how many it has, and the controls for the list.
@@ -6844,19 +6860,26 @@ impl App {
             let open = self.open_tasks().len();
             format!("{open} {}", if open == 1 { "task" } else { "tasks" })
         };
-        let mut bar = row![
+        let name = row![
             text(self.task_view_name()).font(serif()).size(24),
             text(said).size(13).color(ink.muted),
-            space().width(Fill),
         ]
         .spacing(12)
-        .align_y(iced::Alignment::Center)
-        .width(Fill);
-        if !habits {
-            let searching = self.task_search || !self.task_query.trim().is_empty();
-            bar = bar.push(self.task_tools(searching));
+        .align_y(iced::Alignment::Center);
+        if habits {
+            return name.width(Fill).into();
         }
-        bar.into()
+        let searching = self.task_search || !self.task_query.trim().is_empty();
+        let tools = self.task_tools(searching);
+        if self.pane_inner() >= BAR_ONE_ROW {
+            return row![name, space().width(Fill), tools]
+                .spacing(12)
+                .align_y(iced::Alignment::Center)
+                .width(Fill)
+                .into();
+        }
+        // Not enough room for the tools beside the name, so they have the line under it.
+        column![name, tools].spacing(6).width(Fill).into()
     }
 
     /// The Chat bar: who the conversation is with, and the pencil and search.
@@ -16155,6 +16178,9 @@ const FORMAT_BAR: f32 = 32.0;
 
 /// Room kept above the writing in focus, for the small title and the buttons beside it.
 const FOCUS_TOP: f32 = 34.0;
+
+/// How wide the page has to be for a bar to have everything on one line. Under it the bar has two.
+const BAR_ONE_ROW: f32 = 700.0;
 
 /// How long a panel takes to slide in or out.
 const SLIDE: Duration = Duration::from_millis(220);

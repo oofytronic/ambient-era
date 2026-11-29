@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-05 — the bars go to two lines when their page is narrow
+
+Measuring crowded screens at every width found nothing running past the right edge, but the note's bar was 100 to 240 pixels tall with many tags and the Tasks tools wrapped one under another. A bar is now one line when its page is 700 pixels or more (and a note has three tags or fewer), and two lines when not. Two tests hold it: no overflow in six crowded screens at every width, and a limit on bar height.
+
 ## 2026-12-05 — the bar keeps its ends when the left panel is hidden
 
 With the panel hidden the bar's content kept to half the width, so its buttons were pressed together. It now spans the page in both cases.

@@ -774,3 +774,221 @@ fn the_bar_over_a_page_keeps_its_ends_with_the_left_panel_shown_or_hidden() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One busy screen: a name for the failure message, and what puts the app in it.
+type Busy = (&'static str, Box<dyn Fn(&mut App)>);
+
+fn busy_note(app: &mut App) {
+    app.show_list = true;
+    app.show_context = true;
+    let _ = app.update(Message::ShowNotes);
+    app.title_text = "A note with a rather long title that keeps going".to_owned();
+    app.tags = [
+        "Novel/Part 1",
+        "research",
+        "follow-up",
+        "people/clinic",
+        "later",
+    ]
+    .iter()
+    .map(|tag| (*tag).to_owned())
+    .collect();
+    app.link = "https://example.org/a/long/address/to/read".to_owned();
+    app.links_to = vec![("b".to_owned(), "Beta".to_owned())];
+    app.cached_backlinks = vec![("c".to_owned(), "Gamma".to_owned())];
+    app.body
+        .load("| a | b |\n| --- | --- |\n| 1 | 2 |\n\nA paragraph of words.");
+}
+
+fn busy_tasks(app: &mut App) {
+    app.show_context = true;
+    app.tasks = vec![super::TaskRow {
+        note_id: "tasks".to_owned(),
+        note_title: "Tasks".to_owned(),
+        line: 0,
+        done: false,
+        due: super::due::Due::of("plan 2026-01-01"),
+        priority: Some(super::taskmeta::Priority::One),
+        depth: 0,
+        parent: None,
+        kids: (0, 0),
+        text: "plan a trip with a very long name !1 2026-01-01".to_owned(),
+    }];
+    app.task_pick = Some(("tasks".to_owned(), 0));
+    app.task_search = true;
+    let _ = app.update(Message::ShowTaskView(super::TaskView::Open));
+    let _ = app.update(Message::ShowTasks);
+}
+
+fn busy_habits(app: &mut App) {
+    app.show_context = true;
+    app.habits = vec![super::habits::Habit {
+        name: "Meditate for a good while every day".to_owned(),
+        schedule: super::habits::Schedule::DAILY,
+        target: 1,
+        line: 0,
+    }];
+    app.habit_open = Some("meditate for a good while every day".to_owned());
+    let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+    let _ = app.update(Message::ShowTasks);
+}
+
+fn busy_chat(app: &mut App) {
+    app.show_context = true;
+    app.catalog = vec![summary("a", &[]), summary("b", &[])];
+    app.chats = vec![ambient_cli::ConversationSummary {
+        id: "g".to_owned(),
+        label: "A group with a long name for everyone".to_owned(),
+        other: String::new(),
+        members: 4,
+        started: true,
+        others: vec![
+            "k1xxxxxxxx".to_owned(),
+            "k2xxxxxxxx".to_owned(),
+            "k3xxxxxxxx".to_owned(),
+        ],
+    }];
+    app.chat_id = Some("g".to_owned());
+    app.chat_search = true;
+    app.add_menu_open = true;
+    let _ = app.update(Message::ShowChat);
+}
+
+fn busy_settings(app: &mut App) {
+    app.backup_plan = super::backups::Plan::RECOMMENDED;
+    app.keep_custom = true;
+    app.backup_problem =
+        "The drive is not there, or it has no room. Plug it in, or choose another place."
+            .to_owned();
+    let _ = app.update(Message::ShowSettings);
+}
+
+fn busy_welcome(app: &mut App) {
+    app.backup_plan = super::backups::Plan::RECOMMENDED;
+    app.welcome = Some(super::WelcomeStep::Backup);
+}
+
+/// Busy states: the screens with plenty in them, which is when a layout that works when it is
+/// empty runs out of room.
+fn busy_states() -> Vec<Busy> {
+    vec![
+        (
+            "a note with a long title, many tags, a link, and links",
+            Box::new(busy_note),
+        ),
+        (
+            "tasks with one picked and the panel open",
+            Box::new(busy_tasks),
+        ),
+        ("habits with one open", Box::new(busy_habits)),
+        ("a group chat with the add menu open", Box::new(busy_chat)),
+        (
+            "settings with the backup choices and a notice",
+            Box::new(busy_settings),
+        ),
+        ("the welcome backup step", Box::new(busy_welcome)),
+    ]
+}
+
+#[test]
+fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-busy");
+    let mut screen = Headless::new();
+    let mut found: Vec<String> = Vec::new();
+    for width in WIDTHS {
+        let size = Size::new(width, 760.0);
+        let _ = app.update(Message::Resized(size));
+        wide_or_not(&mut app, width);
+        for (name, set) in busy_states() {
+            set(&mut app);
+            let (root, scrollers) = screen.layout(&app, size);
+            let mut edge = Vec::new();
+            past_the_right_edge(&root, Point::ORIGIN, width, &scrollers, 0, &mut edge);
+            for line in edge {
+                found.push(format!("{name} at {width:.0}: {line}"));
+            }
+            // Put it back for the next state.
+            app.welcome = None;
+            app.add_menu_open = false;
+            app.chat_search = false;
+            app.task_search = false;
+            app.backup_problem.clear();
+            app.habit_open = None;
+            app.task_pick = None;
+            let _ = app.update(Message::ShowNotes);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        found.is_empty(),
+        "past the right edge:\n{}",
+        found.join("\n")
+    );
+}
+
+/// How far down the line under the bar of a page is. A bar that is much taller than a line or two
+/// has run out of room for what is in it.
+fn bar_height(screen: &mut Headless, app: &App, size: Size) -> f32 {
+    fn rule_y(node: &Node, at: Point, out: &mut Vec<f32>) {
+        let b = node.bounds();
+        let (x, y) = (at.x + b.x, at.y + b.y);
+        if b.height <= 1.5 && b.width > 400.0 && x > 200.0 && y > 20.0 {
+            out.push(y);
+        }
+        for child in node.children() {
+            rule_y(child, Point::new(x, y), out);
+        }
+    }
+    let (root, _) = screen.layout(app, size);
+    let mut ys = Vec::new();
+    rule_y(&root, Point::ORIGIN, &mut ys);
+    ys.iter().copied().fold(f32::MAX, f32::min)
+}
+
+/// The bar over a note goes to two lines when the page is narrow, and its title keeps room to be
+/// a title. With a few tags it is a line or two, and with many it is still not a tower.
+#[test]
+fn the_bars_stay_a_line_or_two_tall_and_the_note_title_keeps_its_room() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-bar-heights");
+    let mut screen = Headless::new();
+    for width in [1400.0_f32, 1100.0, 1019.0, 900.0, 760.0, 720.0] {
+        let size = Size::new(width, 760.0);
+        let _ = app.update(Message::Resized(size));
+        wide_or_not(&mut app, width);
+        let states = busy_states();
+        for (at, limit) in [(0_usize, 150.0_f32), (1, 100.0), (3, 100.0)] {
+            states[at].1(&mut app);
+            if at == 0 {
+                // A note with two tags is a line or two.
+                app.tags.truncate(2);
+                // Wide enough for one line it is one line. Narrower, the tags have a line under the
+                // title and may wrap once there, which is still a bar and not a tower.
+                let one_line = app.pane_inner() >= super::BAR_ONE_ROW;
+                let most = if one_line { 80.0 } else { 125.0 };
+                let bar = bar_height(&mut screen, &app, size);
+                assert!(bar <= most, "two tags at {width}: the bar is {bar} tall");
+                // The title field has room to show a title.
+                app.tags = [
+                    "Novel/Part 1",
+                    "research",
+                    "follow-up",
+                    "people/clinic",
+                    "later",
+                ]
+                .iter()
+                .map(|tag| (*tag).to_owned())
+                .collect();
+            }
+            let bar = bar_height(&mut screen, &app, size);
+            assert!(bar <= limit, "state {at} at {width}: the bar is {bar} tall");
+            app.add_menu_open = false;
+            app.chat_search = false;
+            app.task_search = false;
+            app.task_pick = None;
+            let _ = app.update(Message::ShowNotes);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

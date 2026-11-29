@@ -66,6 +66,8 @@ See [platforms.md](platforms.md).
 
 ## Narrow windows and popups, not done
 
+No layout here has been seen in a real window. The width checks measure the layout headlessly: nothing runs past the right edge in the crowded screens, and bars keep to a line or two. They do not say a screen looks good, and a long word, a large system font, or a language with longer words has not been tried.
+
 - **Nothing here was seen.** The layout was reasoned from the code and checked only by building every screen at nine widths with every popup open. An overflow, a card too tall for a short window, a menu in the wrong place, or a popup that is never drawn will not show in a test: the last of those happened, see [HISTORY.md](../HISTORY.md). `headless.rs` now lays out, draws, and clicks real frames without a window, and checks that popups exist and close and that nothing runs past the right edge. It does not rasterize, so how things look is still only seen by looking. Look at 1019, 760, 600, and 420 pixels first.
 - **`[[` suggestions in a note** still sit in the flow and move the page while typing. They could float at the caret.
 - **Panels do not slide.** The panel on the right comes in as a sheet at once, and the focus mode's slide is the only animation.
