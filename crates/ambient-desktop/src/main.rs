@@ -166,6 +166,11 @@ struct App {
     sheet: Sheet,
     appearance: profile::Appearance,
     system_dark: bool,
+    /// Whether things in the window move, and whether the computer asks for less movement.
+    motion: profile::Motion,
+    system_still: bool,
+    /// When the page last changed tabs, while it is still fading in.
+    fade: Option<Instant>,
     loaded: bool,
     saving: bool,
     save_again: bool,
@@ -835,6 +840,7 @@ enum Message {
     FocusBar,
     /// A frame of a slide. It changes nothing. Handling it redraws.
     SlideTick,
+    PickMotion(profile::Motion),
     WipeDraft(String),
     ExportNotes,
     /// The group in view as one Markdown file or one page to print.
@@ -1297,6 +1303,9 @@ impl App {
             sheet: Sheet::None,
             appearance: profile::Appearance::Dark,
             system_dark: true,
+            motion: profile::Motion::System,
+            system_still: false,
+            fade: None,
             loaded: false,
             saving: false,
             save_again: false,
@@ -1488,6 +1497,8 @@ impl App {
         app.apply_writing();
         app.home_zone.clone_from(&saved.home_zone);
         app.system_dark = profile::system_is_dark();
+        app.system_still = profile::system_reduces_motion();
+        app.motion = saved.motion;
         for (id, name) in profile::load_names(&app.dir) {
             if let Some(key) = id.strip_prefix("key:") {
                 app.people.insert(key.to_owned(), name);
@@ -1569,7 +1580,7 @@ impl App {
                 wake_stream,
             ));
         }
-        if app.slide_bar.moving() || app.slide_panels.moving() {
+        if app.slide_bar.moving() || app.slide_panels.moving() || app.veil().is_some() {
             parts.push(
                 iced::time::every(std::time::Duration::from_millis(16)).map(|_| Message::SlideTick),
             );
@@ -1604,8 +1615,18 @@ impl App {
         "Aerodash".to_owned()
     }
 
-    #[allow(clippy::too_many_lines)]
     fn update(&mut self, message: Message) -> Task<Message> {
+        let before = self.screen;
+        let task = self.apply(message);
+        // A page that changed tabs fades in, unless motion is off.
+        if self.screen != before && self.animates() {
+            self.fade = Some(Instant::now());
+        }
+        task
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn apply(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::QueryChanged(query) => {
                 self.query = query;
@@ -2429,6 +2450,15 @@ impl App {
                 self.persist_profile();
                 Task::none()
             }
+            Message::PickMotion(motion) => {
+                self.motion = motion;
+                self.persist_profile();
+                if !self.animates() {
+                    self.fade = None;
+                    self.settle_slides();
+                }
+                Task::none()
+            }
             Message::CallDraft(text) => {
                 self.call_draft = text;
                 Task::none()
@@ -2466,6 +2496,7 @@ impl App {
                 if !self.focus {
                     self.slide_bar.jump(true);
                 }
+                self.settle_slides();
                 Task::none()
             }
             Message::ToggleSpotlight => {
@@ -3147,6 +3178,7 @@ impl App {
             }
             Message::FocusBar => {
                 self.slide_bar.set(!self.slide_bar.open);
+                self.settle_slides();
                 Task::none()
             }
             Message::FinishAlias => {
@@ -3350,6 +3382,30 @@ impl App {
                     .align_x(iced::alignment::Horizontal::Right)
                     .align_y(iced::alignment::Vertical::Bottom)
                     .padding(16),
+            );
+        }
+        if let Some(left) = self.veil() {
+            // The last layer, over the page and not the left panel: the page's own color at a
+            // strength that falls to nothing. It takes no presses, so the page works under it.
+            let bg = self.ink().bg;
+            let edge = if self.compact() || !self.show_list {
+                0.0
+            } else {
+                self.side_width() + 1.0
+            };
+            layers = layers.push(
+                container(container(space()).width(Fill).height(Fill).style(
+                    move |_theme: &Theme| container::Style {
+                        background: Some(iced::Background::Color(Color { a: left, ..bg })),
+                        ..Default::default()
+                    },
+                ))
+                .width(Fill)
+                .height(Fill)
+                .padding(iced::Padding {
+                    left: edge,
+                    ..iced::Padding::ZERO
+                }),
             );
         }
         Wheel {
@@ -9254,6 +9310,30 @@ impl App {
         if self.compact() { 12.0 } else { 22.0 }
     }
 
+    /// Whether things move: the person's choice, or the computer's when they left it to it.
+    fn animates(&self) -> bool {
+        match self.motion {
+            profile::Motion::On => true,
+            profile::Motion::Off => false,
+            profile::Motion::System => !self.system_still,
+        }
+    }
+
+    /// With motion off, whatever was set to slide is already where it is going.
+    fn settle_slides(&mut self) {
+        if !self.animates() {
+            self.slide_bar.jump(self.slide_bar.open);
+            self.slide_panels.jump(self.slide_panels.open);
+        }
+    }
+
+    /// How much of the veil over a page that has just changed is left, 1 to 0, or `None` once it
+    /// has faded.
+    fn veil(&self) -> Option<f32> {
+        let t = self.fade?.elapsed().as_secs_f32() / FADE.as_secs_f32();
+        (t < 1.0).then_some(0.8 * (1.0 - t) * (1.0 - t))
+    }
+
     fn gutter_x(&self) -> f32 {
         if self.compact() {
             12.0
@@ -12177,6 +12257,7 @@ impl App {
             week_monday: self.week_monday,
             home_zone: self.home_zone.clone(),
             writing: self.writing,
+            motion: self.motion,
         };
         if let Err(err) = profile::store_profile(&self.dir, &profile) {
             self.message = err;
@@ -12838,10 +12919,42 @@ impl App {
                     .size(14)
                     .color(ink.muted),
                 self.appearance_row(),
+                text("Movement: panels sliding, a page fading in when the tab changes.")
+                    .size(14)
+                    .color(ink.muted),
+                self.motion_row(),
             ]
             .spacing(12)
             .into(),
         )
+    }
+
+    fn motion_row(&self) -> Element<'_, Message> {
+        let system = if self.system_still {
+            "System (less motion)"
+        } else {
+            "System"
+        };
+        row![
+            choice_button(
+                system,
+                self.motion == profile::Motion::System,
+                Message::PickMotion(profile::Motion::System),
+            ),
+            choice_button(
+                "On",
+                self.motion == profile::Motion::On,
+                Message::PickMotion(profile::Motion::On),
+            ),
+            choice_button(
+                "Off",
+                self.motion == profile::Motion::Off,
+                Message::PickMotion(profile::Motion::Off),
+            ),
+        ]
+        .spacing(8)
+        .width(Fill)
+        .into()
     }
 
     /// How the writing page looks: the typeface, how big, how wide, and how close the lines are.
@@ -16524,6 +16637,9 @@ const FOCUS_TOP: f32 = 34.0;
 
 /// How wide the page has to be for a bar to have everything on one line. Under it the bar has two.
 const BAR_ONE_ROW: f32 = 700.0;
+
+/// How long a page takes to fade in when the tab changes.
+const FADE: Duration = Duration::from_millis(140);
 
 /// How long a panel takes to slide in or out.
 const SLIDE: Duration = Duration::from_millis(220);
@@ -21578,6 +21694,45 @@ mod app_tests {
         let (again, _) = App::at(dir.clone());
         assert!(again.my_words.contains("zzquuxword"));
         super::markdown::set_personal_words(&[]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tab_change_fades_the_page_in_unless_motion_is_off() {
+        let _turn = one_at_a_time();
+        let dir = folder("fade");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        app.motion = super::profile::Motion::On;
+        let _ = app.update(Message::ShowNotes);
+        app.fade = None;
+        let _ = app.update(Message::ShowTasks);
+        assert!(app.veil().is_some(), "a new tab fades in");
+        assert!(
+            app.veil().is_some_and(|alpha| alpha <= 0.8),
+            "from less than all"
+        );
+        drop(app.view());
+        // The same tab again does not.
+        app.fade = None;
+        let _ = app.update(Message::ShowTasks);
+        assert!(app.veil().is_none());
+        // It is over after its time, and costs no redraws then.
+        let _ = app.update(Message::ShowChat);
+        app.fade = Instant::now().checked_sub(Duration::from_millis(400));
+        assert!(app.veil().is_none());
+        // With motion off, nothing moves: no fade, and a slide is already in place.
+        let _ = app.update(Message::PickMotion(super::profile::Motion::Off));
+        let _ = app.update(Message::ShowNotes);
+        assert!(app.veil().is_none());
+        let _ = app.update(Message::FocusBar);
+        assert!(!app.slide_bar.moving(), "the bar jumps");
+        // Left to the system, it follows what the computer asks.
+        let _ = app.update(Message::PickMotion(super::profile::Motion::System));
+        app.system_still = true;
+        assert!(!app.animates());
+        app.system_still = false;
+        assert!(app.animates());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

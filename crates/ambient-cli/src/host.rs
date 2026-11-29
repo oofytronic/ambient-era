@@ -43,6 +43,13 @@ pub trait Host: Send + Sync {
     /// picks.
     fn prefers_dark(&self) -> Option<bool>;
 
+    /// Whether the system is set to reduce motion: animations turned off, or the accessibility
+    /// option for less movement. `None` when this host cannot tell, which the caller treats as
+    /// not reduced.
+    fn reduces_motion(&self) -> Option<bool> {
+        None
+    }
+
     /// The zone this computer is set to now. Asked again each time it might have changed. `None`
     /// when this host cannot tell, and the caller uses UTC and says so.
     fn time_zone(&self) -> Option<TimeZone>;
@@ -200,6 +207,17 @@ fn gnome_scheme_is_dark(answer: &str) -> Option<bool> {
     }
 }
 
+/// What `gsettings get org.gnome.desktop.interface enable-animations` said: `false` is a request
+/// for less motion. `None` for no answer, which a desktop with no such setting gives.
+#[must_use]
+fn gnome_animations_off(answer: &str) -> Option<bool> {
+    match answer.trim() {
+        "false" => Some(true),
+        "true" => Some(false),
+        _ => None,
+    }
+}
+
 /// The zone file Unix systems, macOS included, point `/etc/localtime` at, and its name, which is
 /// the part of the link's target after `zoneinfo/`.
 fn unix_time_zone() -> Option<TimeZone> {
@@ -274,6 +292,14 @@ impl Host for UnixHost {
             .output()
             .ok()?;
         gnome_scheme_is_dark(&String::from_utf8_lossy(&output.stdout))
+    }
+
+    fn reduces_motion(&self) -> Option<bool> {
+        let output = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+            .output()
+            .ok()?;
+        gnome_animations_off(&String::from_utf8_lossy(&output.stdout))
     }
 
     fn open_path(&self, path: &Path) -> Result<(), String> {
@@ -359,9 +385,27 @@ fn mac_style_is_dark(succeeded: bool, answer: &str) -> bool {
     succeeded && answer.trim().eq_ignore_ascii_case("dark")
 }
 
+/// What `defaults read com.apple.universalaccess reduceMotion` said: `1` is on. A missing key
+/// makes `defaults` fail, which is the option being off.
+#[must_use]
+fn mac_reduces_motion(succeeded: bool, answer: &str) -> bool {
+    succeeded && answer.trim() == "1"
+}
+
 impl Host for MacHost {
     fn zone_named(&self, name: &str) -> Option<Vec<u8>> {
         unix_zone_named(name)
+    }
+
+    fn reduces_motion(&self) -> Option<bool> {
+        let output = std::process::Command::new("defaults")
+            .args(["read", "com.apple.universalaccess", "reduceMotion"])
+            .output()
+            .ok()?;
+        Some(mac_reduces_motion(
+            output.status.success(),
+            &String::from_utf8_lossy(&output.stdout),
+        ))
     }
 
     fn time_zone(&self) -> Option<TimeZone> {
@@ -524,6 +568,12 @@ mod tests {
             "light mode makes the command fail"
         );
         assert!(!mac_style_is_dark(true, "Light"));
+        assert_eq!(gnome_animations_off("false\n"), Some(true));
+        assert_eq!(gnome_animations_off("true\n"), Some(false));
+        assert_eq!(gnome_animations_off(""), None);
+        assert!(mac_reduces_motion(true, "1\n"));
+        assert!(!mac_reduces_motion(true, "0"));
+        assert!(!mac_reduces_motion(false, ""));
     }
 
     #[test]

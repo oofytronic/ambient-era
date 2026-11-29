@@ -1001,3 +1001,25 @@ fn the_bars_stay_a_line_or_two_tall_and_the_note_title_keeps_its_room() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// While a page fades in, a veil is drawn over it, and over the page only: the left panel is
+/// not covered, and nothing past the right edge appears.
+#[test]
+fn a_page_fading_in_is_drawn_without_covering_the_left_panel_or_running_over() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-fade");
+    let size = Size::new(1100.0, 760.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1100.0);
+    app.motion = super::profile::Motion::On;
+    let _ = app.update(Message::ShowNotes);
+    let _ = app.update(Message::ShowTasks);
+    assert!(app.veil().is_some());
+    let mut screen = Headless::new();
+    let (root, scrollers) = screen.layout(&app, size);
+    let mut edge = Vec::new();
+    past_the_right_edge(&root, Point::ORIGIN, 1100.0, &scrollers, 0, &mut edge);
+    assert!(edge.is_empty(), "{edge:?}");
+    screen.draw(&app, size);
+    let _ = std::fs::remove_dir_all(&dir);
+}

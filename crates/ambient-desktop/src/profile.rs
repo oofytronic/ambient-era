@@ -63,6 +63,34 @@ pub(super) enum Density {
     Compact,
 }
 
+/// Whether the window moves things: panels sliding, a page fading in. `System` follows the
+/// computer's own option for less motion.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum Motion {
+    #[default]
+    System,
+    On,
+    Off,
+}
+
+impl Motion {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    fn parse(value: &str) -> Self {
+        match value {
+            "on" => Self::On,
+            "off" => Self::Off,
+            _ => Self::System,
+        }
+    }
+}
+
 /// How the writing page looks. A choice about this window, kept with the other settings.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Writing {
@@ -191,6 +219,8 @@ pub(super) struct Profile {
     pub home_zone: String,
     /// How the writing page looks.
     pub writing: Writing,
+    /// Whether things in the window move.
+    pub motion: Motion,
     /// Whether, how often, and how many copies of the backup the program makes by itself.
     pub backup_plan: crate::backups::Plan,
     /// Why the last automatic backup could not be made, in a sentence. Empty when nothing is wrong.
@@ -212,6 +242,7 @@ impl Default for Profile {
             week_monday: false,
             home_zone: String::new(),
             writing: Writing::default(),
+            motion: Motion::System,
             backup_plan: crate::backups::Plan::BY_HAND,
             backup_problem: String::new(),
         }
@@ -228,7 +259,7 @@ pub(super) fn load_profile(dir: &Path) -> Profile {
 pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "could not write settings".to_owned())?;
     let text = format!(
-        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_problem={}\n{}",
+        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_problem={}\nmotion={}\n{}",
         one_line(&profile.device),
         one_line(&profile.name),
         one_line(&profile.line),
@@ -247,6 +278,7 @@ pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String>
         profile.backup_plan.every.as_str(),
         profile.backup_plan.keep,
         one_line(&profile.backup_problem),
+        profile.motion.as_str(),
         profile.writing.store(),
     );
     fs::write(dir.join("profile"), text).map_err(|_| "could not write settings".to_owned())
@@ -690,6 +722,11 @@ fn unescape_draft(text: &str) -> String {
     out
 }
 
+/// Whether the system asks for less motion. When the host cannot tell, it does not.
+pub(super) fn system_reduces_motion() -> bool {
+    ambient_cli::host().reduces_motion().unwrap_or(false)
+}
+
 /// Whether the system is set to dark. When the host cannot tell, dark.
 pub(super) fn system_is_dark() -> bool {
     ambient_cli::host().prefers_dark().unwrap_or(true)
@@ -977,6 +1014,8 @@ fn parse_profile(text: &str) -> Profile {
         } else if let Some(value) = line.strip_prefix("backup_keep=") {
             profile.backup_plan.keep =
                 crate::backups::clamp_keep(value.trim().parse().unwrap_or(5));
+        } else if let Some(value) = line.strip_prefix("motion=") {
+            profile.motion = Motion::parse(value.trim());
         } else if let Some(value) = line.strip_prefix("backup_problem=") {
             value.trim().clone_into(&mut profile.backup_problem);
         } else if let Some((key, value)) = line.split_once('=') {
@@ -1069,6 +1108,21 @@ mod tests {
         assert_eq!(parse_profile("backup_keep=500\n").backup_plan.keep, 99);
         assert_eq!(parse_profile("backup_keep=many\n").backup_plan.keep, 5);
         assert!(parse_profile("backup_problem=\n").backup_problem.is_empty());
+    }
+
+    #[test]
+    fn the_motion_choice_is_kept_and_anything_else_follows_the_system() {
+        use super::{Motion, Profile, load_profile, parse_profile, store_profile};
+        let mut chosen = Profile::default();
+        assert_eq!(chosen.motion, Motion::System);
+        chosen.motion = Motion::Off;
+        let dir = std::env::temp_dir().join(format!("ambient-motion-{}", std::process::id()));
+        store_profile(&dir, &chosen).expect("store");
+        assert_eq!(load_profile(&dir).motion, Motion::Off);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(parse_profile("v1\nmotion=on\n").motion, Motion::On);
+        assert_eq!(parse_profile("v1\nmotion=banana\n").motion, Motion::System);
+        assert_eq!(parse_profile("v1\n").motion, Motion::System);
     }
 
     #[test]

@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — a page fades in, and motion can be turned off
+
+A tab change fades the page in over 140 ms. Settings has a Movement choice (System, On, Off); System follows the computer's less-motion option, through a new `Host::reduces_motion` with a default of "not reduced". Hover fades were left out on purpose.
+
 ## 2026-12-06 — more of the window is reachable by keyboard
 
 Alt with Up or Down steps through notes and conversations, the palette reaches every action that has a button, and the Keys card lists the keys. Plain arrows were left alone on Notes and Chat on purpose. Focus rings and a contrast test, which were in the plan, are not done, and the window still cannot be read by a screen reader.

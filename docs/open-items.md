@@ -21,6 +21,7 @@ These are not for an agent to settle.
 ## Asked for, not built
 
 - **Spelling in other languages.** Only plain English letters are checked, so a word with an accent is never underlined, right or wrong. Other languages would be optional word lists with no handling of word endings (German, Finnish), or a spelling engine, which is a new dependency and needs the owner's approval.
+- **Motion.** The system's less-motion option is read once, when the folder opens, so changing it while the window is up is not seen until it is reopened. Only a tab change fades. Opening a sheet, a card, or Settings does not. Windows has no host yet.
 - **Accessibility.** Not done: Tab does not move between buttons (Iced buttons are not focusable), there are no focus rings, no contrast test of the two themes, and no screen-reader names. The palette is the keyboard way to every action.
 - **Focus mode for a narrow window.** It is only for the wide layout today. There is no key to leave it other than the icon and Ctrl or Cmd + a full stop.
 
