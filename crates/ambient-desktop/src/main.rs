@@ -34,6 +34,7 @@ mod habit_view;
 mod habits;
 mod lane;
 mod markdown;
+mod panels;
 mod profile;
 mod table;
 mod taskmeta;
@@ -331,6 +332,8 @@ struct App {
     subtask_text: String,
     /// Add the task as typed, with no dates or priority read out of the words.
     quick_literal: bool,
+    /// What is typed in the words of the picked task in the right panel, and which task it is for.
+    panel_edit: Option<((String, usize), String)>,
     /// How the writing page looks, and where the window is, for keeping.
     writing: profile::Writing,
     win_at: Option<(f32, f32)>,
@@ -728,6 +731,24 @@ enum Message {
         line: usize,
     },
     SubtaskText(String),
+    /// A press on a task in the list: it is the picked one, and the right panel shows it.
+    PickTaskRow {
+        id: String,
+        line: usize,
+    },
+    /// What is typed in the words field of the picked task, and Enter on it.
+    PanelTaskWords(String),
+    PanelTaskCommit,
+    SetTaskPriority {
+        id: String,
+        line: usize,
+        priority: Option<taskmeta::Priority>,
+    },
+    SetTaskDue {
+        id: String,
+        line: usize,
+        to: DueTo,
+    },
     SubtaskAdd,
     SubtaskCancel,
     QuickKeep,
@@ -1379,6 +1400,7 @@ impl App {
             subtask_for: None,
             subtask_text: String::new(),
             quick_literal: false,
+            panel_edit: None,
             writing: profile::Writing::default(),
             win_at: None,
             win_armed: false,
@@ -2388,12 +2410,11 @@ impl App {
                 Task::none()
             }
             Message::EditAlias => match self.chat_id.clone() {
-                Some(id) if self.alias_editing.as_deref() == Some(id.as_str()) => {
-                    self.alias_editing = None;
-                    Task::none()
-                }
                 Some(id) => {
+                    // The name and the people are in the right panel, so it opens on them.
                     self.alias_editing = Some(id);
+                    self.show_context = true;
+                    self.context_shut = false;
                     focus_named("chat-alias")
                 }
                 None => Task::none(),
@@ -2659,6 +2680,60 @@ impl App {
                     Task::none()
                 }
             }
+            Message::PickTaskRow { id, line } => {
+                self.task_pick = Some((id, line));
+                self.panel_edit = None;
+                self.show_context = true;
+                self.context_shut = false;
+                Task::none()
+            }
+            Message::PanelTaskWords(text) => {
+                if let Some(key) = self.task_pick.clone() {
+                    self.panel_edit = Some((key, text));
+                }
+                Task::none()
+            }
+            Message::PanelTaskCommit => {
+                let Some(key) = self.task_pick.clone() else {
+                    return Task::none();
+                };
+                let Some((_, typed)) = self.panel_edit.take().filter(|(held, _)| *held == key)
+                else {
+                    return Task::none();
+                };
+                let (words, priority) = taskmeta::split_priority(&typed);
+                if words.trim().is_empty() {
+                    self.say("Write the task first.");
+                    return Task::none();
+                }
+                self.edit_task_label(&key.0, key.1, |parts| {
+                    parts.words = words;
+                    parts.priority = priority.or(parts.priority);
+                })
+            }
+            Message::SetTaskPriority { id, line, priority } => {
+                self.edit_task_label(&id, line, |parts| parts.priority = priority)
+            }
+            Message::SetTaskDue { id, line, to } => {
+                self.refresh_clock();
+                let (today, minutes) = (self.clock.today, self.clock.minutes);
+                self.edit_task_label(&id, line, |parts| {
+                    parts.due = match to {
+                        DueTo::Clear => None,
+                        DueTo::Today => Some(due::Due {
+                            date: today,
+                            time: parts.due.and_then(|due| due.time),
+                            repeat: parts.due.and_then(|due| due.repeat),
+                        }),
+                        DueTo::Tomorrow => {
+                            Some(snoozed(parts.due, SnoozeTo::Tomorrow, today, minutes))
+                        }
+                        DueTo::NextWeek => {
+                            Some(snoozed(parts.due, SnoozeTo::NextWeek, today, minutes))
+                        }
+                    };
+                })
+            }
             Message::SubtaskText(text) => {
                 self.subtask_text = text;
                 Task::none()
@@ -2680,6 +2755,9 @@ impl App {
                 self.habit_open = if self.habit_open.as_deref() == Some(key.as_str()) {
                     None
                 } else {
+                    // Its month is in the right panel, so the panel opens on it.
+                    self.show_context = true;
+                    self.context_shut = false;
                     Some(key)
                 };
                 Task::none()
@@ -4325,6 +4403,20 @@ impl App {
         .into()
     }
 
+    /// The note that will be cited by the task being added, with a way to take it off.
+    fn task_cite_chip(&self) -> Option<Element<'_, Message>> {
+        let (_, title) = self.task_cite.as_ref()?;
+        Some(
+            row![
+                text(title.clone()).size(13).width(Fill),
+                ghost_label("Remove", Message::ClearTaskCite),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center)
+            .into(),
+        )
+    }
+
     fn tasks_pane(&self) -> Element<'_, Message> {
         if self.task_view == TaskView::Habits {
             return self.habits_pane();
@@ -4383,22 +4475,18 @@ impl App {
         let list = self.task_groups(&ink);
         let mut page = column![].spacing(12).width(Fill).height(Fill);
         if self.compact() {
-            page = page.push(Self::detail_header("‹ Tasks", Vec::new()));
+            page = page.push(Self::detail_header(
+                "‹ Tasks",
+                vec![ghost_label("Details", Message::ToggleContext)],
+            ));
         }
         page = page.push(add);
         page = page.push(self.quick_preview());
         if let Some(banner) = self.trip_banner() {
             page = page.push(banner);
         }
-        if let Some((_, title)) = &self.task_cite {
-            page = page.push(
-                row![
-                    text(title.clone()).size(13).width(Fill),
-                    ghost_label("Remove", Message::ClearTaskCite),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-            );
+        if let Some(chip) = self.task_cite_chip() {
+            page = page.push(chip);
         }
         if searching {
             page = page.push(
@@ -5400,7 +5488,7 @@ impl App {
         button(lines)
             .width(Fill)
             .padding([2, 0])
-            .on_press(Message::OpenAt {
+            .on_press(Message::PickTaskRow {
                 id: task.note_id.clone(),
                 line: task.line,
             })
@@ -5908,7 +5996,7 @@ impl App {
 
     /// The subtask typed under a task, added after the last line already under it.
     fn add_subtask_typed(&mut self) -> Task<Message> {
-        let Some((id, line)) = self.subtask_for.clone() else {
+        let Some((id, line)) = self.subtask_for.clone().or_else(|| self.task_pick.clone()) else {
             return Task::none();
         };
         let typed = self.subtask_text.trim().to_owned();
@@ -6873,7 +6961,10 @@ impl App {
         let composer = self.composer();
         let mut page = column![].spacing(12).width(Fill).height(Fill);
         if self.compact() {
-            page = page.push(Self::detail_header("‹ Chats", Vec::new()));
+            page = page.push(Self::detail_header(
+                "‹ Chats",
+                vec![ghost_label("Details", Message::ToggleContext)],
+            ));
         }
         if self.chat_id.is_some() {
             page = page.push(self.chat_header());
@@ -6978,86 +7069,47 @@ impl App {
         let Some(id) = &self.chat_id else {
             return space().height(0).into();
         };
-        let editing = self.alias_editing.as_deref() == Some(id.as_str());
         let searching = self.chat_search || !self.chat_query.trim().is_empty();
         let search = mini_button(
             mini_handle(Mini::Search, self.is_dark()),
             if searching { "Close search" } else { "Search" },
             Message::ToggleChatSearch,
         );
-        // The name is plain text. The pencil turns it into a field, so the header does not
-        // look like a form every time the chat is open.
-        let mut head = column![].spacing(4);
+        // The name is plain words. Changing it, and the people, are in the right panel, which the
+        // pencil opens.
         let open = self.chats.iter().find(|chat| &chat.id == id).cloned();
-        if editing {
-            if let Some(chat) = open.clone().filter(|chat| chat.members > 2) {
-                head = head.push(self.group_fields(&chat, search));
-            } else {
-                let draft = self.aliases.get(id).cloned().unwrap_or_default();
-                let id = id.clone();
-                head = head
-                    .push(
-                        row![
-                            text_input("What do you call them?", &draft)
-                                .id(iced::widget::Id::new("chat-alias"))
-                                .on_input(move |text| Message::AliasDraft(id.clone(), text))
-                                .on_submit(Message::FinishAlias)
-                                .padding(10)
-                                .width(Fill)
-                                .style(field_style),
-                            ghost_label("Done", Message::FinishAlias),
-                            search,
-                        ]
-                        .spacing(8)
-                        .align_y(iced::Alignment::Center),
-                    )
-                    .push(
-                        text("Only this computer remembers it.")
-                            .size(12)
-                            .color(ink.muted),
-                    );
-                if let Some(chat) = open.as_ref()
-                    && let Some(key) = chat.others.first()
-                {
-                    head = head.push(self.member_actions(key, chat.started));
-                }
-            }
-        } else {
-            let name = open
-                .as_ref()
-                .map_or_else(|| "Conversation".to_owned(), |chat| self.chat_name(chat));
-            head = head.push(
-                row![
-                    text(name).font(serif()).size(22).width(Fill),
-                    mini_button(
-                        mini_handle(Mini::Pencil, self.is_dark()),
-                        if open.as_ref().is_some_and(|chat| chat.members > 2) {
-                            "Names"
-                        } else {
-                            "Rename"
-                        },
-                        Message::EditAlias,
-                    ),
-                    search,
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-            );
-        }
-        if let Some(chat) = open {
-            if chat.members > 2 && !editing {
-                let who = self.who_line(&chat);
-                if !who.is_empty() {
-                    head = head.push(
-                        button(text(who).size(12).style(muted_style))
-                            .padding(0)
-                            .on_press(Message::EditAlias)
-                            .style(quiet_style),
-                    );
-                }
-            }
-            if let Some(row) = self.add_row(&chat) {
-                head = head.push(row);
+        let name = open
+            .as_ref()
+            .map_or_else(|| "Conversation".to_owned(), |chat| self.chat_name(chat));
+        let mut head = column![
+            row![
+                text(name).font(serif()).size(22).width(Fill),
+                mini_button(
+                    mini_handle(Mini::Pencil, self.is_dark()),
+                    if open.as_ref().is_some_and(|chat| chat.members > 2) {
+                        "Names and people"
+                    } else {
+                        "Rename"
+                    },
+                    Message::EditAlias,
+                ),
+                search,
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(4);
+        if let Some(chat) = open
+            && chat.members > 2
+        {
+            let who = self.who_line(&chat);
+            if !who.is_empty() {
+                head = head.push(
+                    button(text(who).size(12).style(muted_style))
+                        .padding(0)
+                        .on_press(Message::EditAlias)
+                        .style(quiet_style),
+                );
             }
         }
         if searching {
@@ -7069,6 +7121,7 @@ impl App {
                     .style(field_style),
             );
         }
+        let _ = ink;
         head.into()
     }
 
@@ -7114,52 +7167,6 @@ impl App {
             rows = rows.push(ghost_label("Add someone", Message::ToggleAdd));
         }
         Some(rows.into())
-    }
-
-    /// The conversation's name, then one field for each other person.
-    fn group_fields<'a>(
-        &self,
-        chat: &ambient_cli::ConversationSummary,
-        search: Element<'a, Message>,
-    ) -> Element<'a, Message> {
-        let ink = self.ink();
-        let id = chat.id.clone();
-        let draft = self.aliases.get(&chat.id).cloned().unwrap_or_default();
-        let mut body = column![
-            text_input("This conversation", &draft)
-                .id(iced::widget::Id::new("chat-alias"))
-                .on_input(move |text| Message::AliasDraft(id.clone(), text))
-                .on_submit(Message::FinishAlias)
-                .padding(10)
-                .width(Fill)
-                .style(field_style),
-            text("Only this computer remembers these names.")
-                .size(12)
-                .color(ink.muted),
-        ]
-        .spacing(8);
-        for key in &chat.others {
-            let draft = self.people.get(key).cloned().unwrap_or_default();
-            let short: String = key.chars().take(8).collect();
-            let shown = key.clone();
-            body = body.push(text(short).size(12).color(ink.muted));
-            body = body.push(
-                text_input("A name on this computer", &draft)
-                    .on_input(move |text| Message::PersonDraft(shown.clone(), text))
-                    .padding(10)
-                    .style(field_style),
-            );
-            if let Some(line) = self.card_lines.get(key) {
-                body = body.push(text(line.clone()).size(12).color(ink.muted));
-            }
-            body = body.push(self.member_actions(key, chat.started));
-        }
-        body = body.push(
-            row![ghost_label("Done", Message::FinishAlias), search]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-        );
-        body.into()
     }
 
     fn person_name(&self, key: &str) -> String {
@@ -9870,12 +9877,19 @@ impl App {
         .into()
     }
 
+    /// Whether the right panel can be shown: on the Notes, Tasks, and Chat tabs, each with its own
+    /// content, and not over a settings or invite page.
     fn context_room(&self) -> bool {
-        self.sheet == Sheet::None && self.screen == Screen::Notes
+        self.sheet == Sheet::None
     }
 
     fn context_pane(&self) -> Element<'_, Message> {
-        let block = column![self.panel_header()]
+        match self.screen {
+            Screen::Tasks => return self.task_panel(),
+            Screen::Chat => return self.chat_panel(),
+            Screen::Notes => {}
+        }
+        let block = column![self.panel_header("This note")]
             .spacing(14)
             .padding(iced::Padding {
                 top: 18.0,
@@ -9894,10 +9908,10 @@ impl App {
 
     /// The panel's title, large, with the switch for settings or links at its right, and a line
     /// under both.
-    fn panel_header(&self) -> Element<'_, Message> {
+    fn panel_header(&self, title: &'static str) -> Element<'_, Message> {
         let ink = self.ink();
         let mut head = row![
-            text("This note").font(serif()).size(22).color(ink.text),
+            text(title).font(serif()).size(22).color(ink.text),
             space().width(Fill),
         ]
         .spacing(4)
@@ -15104,6 +15118,15 @@ enum SnoozeTo {
     NextWeek,
 }
 
+/// Where the panel puts a task's day: a button for each.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DueTo {
+    Today,
+    Tomorrow,
+    NextWeek,
+    Clear,
+}
+
 /// The due moment a task has once it is put off. A time and a repeat it had are kept. Putting
 /// off a task with no date gives it one.
 fn snoozed(current: Option<due::Due>, to: SnoozeTo, today: dates::Date, minutes: u32) -> due::Due {
@@ -17542,7 +17565,7 @@ mod app_tests {
     }
 
     #[test]
-    fn a_conversation_name_is_text_until_the_pencil_is_pressed() {
+    fn a_conversation_name_is_text_and_the_pencil_opens_its_panel() {
         let _turn = one_at_a_time();
         let dir = folder("alias");
         let mut app = open_app(&dir);
@@ -17568,11 +17591,12 @@ mod app_tests {
         assert!(app.alias_editing.is_none());
         assert_eq!(app.chat_name(&chat), "Sam");
 
-        // The pencil again opens it, and pressing it once more closes it.
+        // The pencil opens the right panel on the name, and does not close it by pressing again.
+        app.show_context = false;
         let _ = app.update(Message::EditAlias);
-        assert!(app.alias_editing.is_some());
+        assert!(app.alias_editing.is_some() && app.show_context);
         let _ = app.update(Message::EditAlias);
-        assert!(app.alias_editing.is_none());
+        assert!(app.alias_editing.is_some() && app.show_context);
 
         // Leaving and coming back does not leave the field open.
         let _ = app.update(Message::EditAlias);
@@ -20428,6 +20452,196 @@ mod app_tests {
         assert!(!app.add_menu_open && !app.cite_open);
         drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_right_panel_is_there_on_every_tab_and_a_pressed_task_opens_it_with_its_details() {
+        use super::taskmeta::Priority;
+        use super::{DueTo, Screen};
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("task-panel");
+        add(&mut app, "call vet tomorrow !2");
+        add(&mut app, "pay rent");
+        let vet = app
+            .tasks
+            .iter()
+            .find(|t| t.text.starts_with("call vet"))
+            .map(|t| (t.note_id.clone(), t.line))
+            .expect("task");
+        // The room for a panel is the same on the three tabs.
+        for screen in [Screen::Notes, Screen::Tasks, Screen::Chat] {
+            app.screen = screen;
+            assert!(app.context_room(), "{screen:?}");
+            drop(app.view());
+        }
+        app.screen = Screen::Tasks;
+        // With nothing picked the panel says where the tasks stand.
+        app.task_pick = None;
+        assert!(app.picked_task().is_none());
+        drop(app.view());
+        // A press on a row picks it and opens the panel, even if it was shut.
+        app.show_context = false;
+        let _ = app.update(Message::PickTaskRow {
+            id: vet.0.clone(),
+            line: vet.1,
+        });
+        assert!(app.show_context && app.picked_task().is_some());
+        drop(app.view());
+        // The words change in the panel, and the priority and day stay.
+        let _ = app.update(Message::PanelTaskWords("ring the vet".to_owned()));
+        let _ = app.update(Message::PanelTaskCommit);
+        settle(&mut app);
+        let task = app.picked_task().expect("still picked");
+        assert_eq!(super::markdown::task_words(&task.text), "ring the vet");
+        assert_eq!(task.priority, Some(Priority::Two));
+        assert!(task.due.is_some());
+        // A blank task is refused and changes nothing.
+        let _ = app.update(Message::PanelTaskWords("  ".to_owned()));
+        let _ = app.update(Message::PanelTaskCommit);
+        assert!(app.message.contains("Write the task"), "{}", app.message);
+        // Priority is set to what was pressed, not stepped.
+        let _ = app.update(Message::SetTaskPriority {
+            id: vet.0.clone(),
+            line: vet.1,
+            priority: Some(Priority::One),
+        });
+        settle(&mut app);
+        assert_eq!(
+            app.picked_task().and_then(|t| t.priority),
+            Some(Priority::One)
+        );
+        let _ = app.update(Message::SetTaskPriority {
+            id: vet.0.clone(),
+            line: vet.1,
+            priority: None,
+        });
+        settle(&mut app);
+        assert_eq!(app.picked_task().and_then(|t| t.priority), None);
+        // The day: today, next week, and none.
+        for (to, want) in [
+            (DueTo::Today, Some("2026-11-20")),
+            (DueTo::NextWeek, Some("2026-11-23")),
+            (DueTo::Clear, None),
+        ] {
+            let _ = app.update(Message::SetTaskDue {
+                id: vet.0.clone(),
+                line: vet.1,
+                to,
+            });
+            settle(&mut app);
+            let got = app
+                .picked_task()
+                .and_then(|t| t.due)
+                .map(|d| d.date.to_string());
+            assert_eq!(got.as_deref(), want, "{to:?}");
+        }
+        drop(app.view());
+        // A subtask typed in the panel goes under the picked task.
+        let _ = app.update(Message::SubtaskText("book the visit".to_owned()));
+        let _ = app.update(Message::SubtaskAdd);
+        settle(&mut app);
+        let kids = app
+            .tasks
+            .iter()
+            .filter(|t| t.parent == Some(vet.1) && t.note_id == vet.0)
+            .count();
+        assert_eq!(kids, 1);
+        drop(app.view());
+        // The arrow keys move the pick, and the panel follows it.
+        let _ = app.update(Message::PickTask { down: true });
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_habit_opens_its_month_in_the_right_panel_and_not_inside_the_list() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("habit-panel");
+        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::HabitDraft("meditate".to_owned()));
+        let _ = app.update(Message::HabitAdd);
+        settle(&mut app);
+        drop(app.view());
+        app.show_context = false;
+        let _ = app.update(Message::HabitOpen("meditate".to_owned()));
+        assert!(app.show_context, "the month is in the panel, so it opens");
+        assert_eq!(app.habit_open.as_deref(), Some("meditate"));
+        drop(app.view());
+        let _ = app.update(Message::HabitMonth(-1));
+        drop(app.view());
+        let _ = app.update(Message::HabitOpen("meditate".to_owned()));
+        assert!(app.habit_open.is_none());
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_conversation_panel_holds_the_name_the_people_and_what_was_shared() {
+        let _turn = one_at_a_time();
+        let dir = folder("chat-panel");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        app.catalog = vec![summary("n1", &[])];
+        app.chats = vec![
+            ambient_cli::ConversationSummary {
+                id: "one".to_owned(),
+                label: "Key 12ab".to_owned(),
+                other: String::new(),
+                members: 2,
+                started: true,
+                others: vec!["aabbccdd11".to_owned()],
+            },
+            ambient_cli::ConversationSummary {
+                id: "many".to_owned(),
+                label: "Key 99".to_owned(),
+                other: String::new(),
+                members: 3,
+                started: false,
+                others: vec!["k1xxxxxxxx".to_owned(), "k2xxxxxxxx".to_owned()],
+            },
+        ];
+        let _ = app.update(Message::ShowChat);
+        // Nothing open: the panel says what it will hold.
+        drop(app.view());
+        assert!(app.context_room());
+        for id in ["one", "many"] {
+            app.chat_id = Some(id.to_owned());
+            app.chat = vec![chat_line("see this", Some("n1"))];
+            drop(app.view());
+        }
+        // The pencil opens the panel on the name field.
+        app.show_context = false;
+        let _ = app.update(Message::EditAlias);
+        assert!(app.show_context);
+        let _ = app.update(Message::AliasDraft(
+            "many".to_owned(),
+            "The crew".to_owned(),
+        ));
+        let chat = app.chats[1].clone();
+        assert_eq!(app.chat_name(&chat), "The crew");
+        // A narrow window has a Details button in place of the side panel, and it is a sheet.
+        let _ = app.update(Message::Resized(iced::Size::new(420.0, 760.0)));
+        let _ = app.update(Message::ShowChat);
+        app.detail = true;
+        app.show_context = false;
+        drop(app.view());
+        let _ = app.update(Message::ToggleContext);
+        assert!(app.show_context);
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A line of chat for a test, with the note it cites.
+    fn chat_line(text: &str, cite: Option<&str>) -> super::ChatBubble {
+        super::ChatBubble {
+            text: text.to_owned(),
+            time: String::new(),
+            day: String::new(),
+            unix: None,
+            mine: false,
+            sender: "x".to_owned(),
+            cite: cite.map(str::to_owned),
+        }
     }
 
     #[test]

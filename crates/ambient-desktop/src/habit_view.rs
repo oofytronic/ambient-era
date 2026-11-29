@@ -80,7 +80,7 @@ fn how_it_is_going(habit: &Habit, done: u32, asked: u32) -> String {
 }
 
 impl App {
-    fn counts_of(&self, habit: &Habit) -> habits::Counts {
+    pub(super) fn counts_of(&self, habit: &Habit) -> habits::Counts {
         self.habit_log
             .get(&habit.key())
             .cloned()
@@ -283,16 +283,17 @@ impl App {
         if !going.is_empty() {
             card = card.push(text(going).size(12).color(ink.muted));
         }
-        if self.habit_open.as_deref() == Some(key.as_str()) {
-            card = card.push(self.habit_month_view(habit, &counts));
-        }
         column![container(card).padding([12.0, 6.0]), hairline()]
             .width(Fill)
             .into()
     }
 
     /// A month of a habit, a dot for each day to press, and what is kept of it.
-    fn habit_month_view(&self, habit: &Habit, counts: &habits::Counts) -> Element<'_, Message> {
+    pub(super) fn habit_month_view(
+        &self,
+        habit: &Habit,
+        counts: &habits::Counts,
+    ) -> Element<'_, Message> {
         let ink = self.ink();
         let today = self.clock.today;
         let (year, month) = self.habit_month;

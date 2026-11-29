@@ -127,3 +127,9 @@ The message, the add button, and send are one box (`composer_box`), with a borde
 
 `context_pane` is `note_settings`, and `note_links` is a part of it, after the facts and before the actions. There was a gear that switched the panel between links and settings, and a flag, `note_panel`. Both are gone. The count under the tags (`2 links · 1 linked from`) opens this panel.
 
+## The right panel is on every tab
+
+`context_room` is true on Notes, Tasks, and Chat, and `context_pane` picks what is in it by tab. It is always the details of the one thing that is open or picked, with a word on how to pick one when nothing is. Notes: the note's facts and links (`note_settings`, in `main.rs`). Tasks (`panels.rs`, `task_panel`): the picked task, the habit that is open in the Habits view, or where the tasks stand. Chat (`chat_panel`): the conversation's name, its people and what can be done about each, who can be added, the files and notes shared in it, and the facts of it.
+
+A press on a task row now **picks it and opens the panel** (`PickTaskRow`), and the panel has Open the note. It used to open the note. The arrow keys move the same pick, and the panel follows. The panel edits words, priority, and day through `edit_task_label` and the same `LabelParts` as everything else, so a priority and a day are kept when the words change. A habit's month is in the panel and not inside its card. In the conversation, the name and the people were an edit mode of the header (`group_fields`, which is removed). The header is now a plain name with the pencil, which opens the panel on the name field. Search stays in the header. On a narrow window the panel is the sheet it was, and Tasks and Chat headers have a Details button for it. Anything new that belongs to one task, one habit, or one conversation goes in the panel before it goes in a list row.
+

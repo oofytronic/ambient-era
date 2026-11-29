@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-04 — the right panel is on the Tasks and Chat tabs too
+
+The panel on the right is on every tab, holding the details of what is open. On Tasks it shows the picked task (its words, priority, day, subtasks, the notes it cites, and the note it is in), a habit's month, or where the tasks stand. A press on a task row now picks it and opens the panel, where it used to open the note. On Chat it holds the conversation's name, its people, who can be added, what has been shared in it, and its facts, which were an edit mode in the header. A narrow window gets a Details button for the same panel as a sheet. Nothing stored changed.
+
 ## 2026-12-03 — the right panel of a note is one panel
 
 The links and the note's settings are in one panel, This note, with the facts first, then the links to and from it, then the actions. The gear that switched between two views is removed. Nothing but the layout changed.

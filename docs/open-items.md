@@ -146,6 +146,14 @@ See [platforms.md](platforms.md).
 - **The Mac folder chooser has not been run on a Mac.** `MacHost` is written from documentation.
 - **A failed automatic backup keeps no history.** Only the last reason is kept, until the person decides.
 
+## The right panel on Tasks and Chat
+
+- **A press on a task row no longer opens its note.** It picks the task and opens the panel, which has an Open the note button. If that is too many steps, the row could open the note on a second press.
+- **The panel does not edit a repeat or a time directly.** Those are in the calendar, which Pick a day, a time, or a repeat opens on the row.
+- **Search in a conversation is still in the header.** The panel does not hold it.
+- **There is no Mute or Leave for a conversation,** since neither exists yet.
+- **The panel is shown by default on a wide window,** so the list on the Tasks tab is narrower than it was. The edge arrow shuts it.
+
 ## Offered, not built
 
 Small things that would help daily use.

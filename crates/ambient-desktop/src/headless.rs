@@ -266,6 +266,39 @@ fn draw_tasks_and_habits(app: &mut App, screen: &mut Headless, size: Size) {
 /// The chat's message box with its add menu, the backup choices and notice, the welcome step, and
 /// the controls at the bottom of the left panel, drawn at this size.
 fn draw_backup_and_status(app: &mut App, screen: &mut Headless, size: Size) {
+    // The right panel on the Tasks and Chat tabs: a picked task, a habit, and a conversation.
+    app.show_context = true;
+    app.detail = true;
+    app.tasks = vec![super::TaskRow {
+        note_id: "tasks".to_owned(),
+        note_title: "Tasks".to_owned(),
+        line: 0,
+        done: false,
+        due: super::due::Due::of("plan 2026-01-01"),
+        priority: Some(super::taskmeta::Priority::One),
+        depth: 0,
+        parent: None,
+        kids: (0, 0),
+        text: "plan !1 2026-01-01".to_owned(),
+    }];
+    app.task_pick = Some(("tasks".to_owned(), 0));
+    let _ = app.update(Message::ShowTaskView(super::TaskView::Open));
+    let _ = app.update(Message::ShowTasks);
+    screen.draw(app, size);
+    app.task_pick = None;
+    screen.draw(app, size);
+    app.chats = vec![ambient_cli::ConversationSummary {
+        id: "g".to_owned(),
+        label: "Key 99".to_owned(),
+        other: String::new(),
+        members: 3,
+        started: true,
+        others: vec!["k1xxxxxxxx".to_owned(), "k2xxxxxxxx".to_owned()],
+    }];
+    app.chat_id = Some("g".to_owned());
+    let _ = app.update(Message::ShowChat);
+    screen.draw(app, size);
+    let _ = app.update(Message::ShowNotes);
     // The message box in the chat, one box, with its add menu open and then showing the notes.
     app.catalog = vec![summary("a", &[]), summary("b", &[])];
     let _ = app.update(Message::ShowChat);
