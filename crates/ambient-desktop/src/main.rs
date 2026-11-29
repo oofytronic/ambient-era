@@ -2506,7 +2506,13 @@ impl App {
                 Task::none()
             }
             Message::TogglePicked => self.toggle_picked(),
-            Message::NudgeTask { up } => self.nudge_task(up),
+            // Alt with an arrow moves a task on the Tasks tab, and on the other two tabs it steps
+            // to the next or earlier note or conversation. A plain arrow is left to whatever
+            // field has the cursor, so typing in the title or the search box is never hijacked.
+            Message::NudgeTask { up } => match self.screen {
+                Screen::Tasks => self.nudge_task(up),
+                _ => self.step_list(!up),
+            },
             Message::TitleSubmit => focus_named("note-body"),
             Message::AddWord => {
                 self.add_word();
@@ -3994,7 +4000,12 @@ impl App {
         }
         let list = self.list_rows();
         block
-            .push(vscroll(list).height(Fill).width(Fill))
+            .push(
+                vscroll(list)
+                    .id(iced::widget::Id::new("note-list"))
+                    .height(Fill)
+                    .width(Fill),
+            )
             .push(action_fill("New note", Message::NewNote))
             .into()
     }
@@ -4160,19 +4171,7 @@ impl App {
                 .as_ref()
                 .map(|tag| group_key(&tag_path(tag)))
                 .filter(|_| self.query.trim().is_empty());
-            let mut shown: Vec<&NoteSummary> = self.notes.iter().collect();
-            if let Some(key) = &key {
-                let by_hand = self.orders.get(key).map_or(&[][..], Vec::as_slice);
-                shown.sort_by(|a, b| {
-                    let place = |id: &str| by_hand.iter().position(|have| have == id);
-                    match (place(&a.id), place(&b.id)) {
-                        (Some(x), Some(y)) => x.cmp(&y),
-                        (Some(_), None) => std::cmp::Ordering::Less,
-                        (None, Some(_)) => std::cmp::Ordering::Greater,
-                        (None, None) => natural_cmp(&a.title, &b.title),
-                    }
-                });
-            }
+            let shown = self.shown_in_order();
             for note in shown {
                 list = list.push(self.note_row(note, 0, key.as_deref()));
             }
@@ -6199,6 +6198,117 @@ impl App {
             .collect()
     }
 
+    /// Alt with an arrow steps through the list on this tab: the notes as the left list shows
+    /// them, or the conversations.
+    fn step_list(&mut self, down: bool) -> Task<Message> {
+        match self.screen {
+            Screen::Notes if self.list_keys_ok() => {
+                let ids = self.visible_note_ids();
+                match step_from(&ids, self.selected.as_ref(), down) {
+                    Some(id) => {
+                        self.show_note(&id);
+                        self.scroll_to_selected_row(&ids)
+                    }
+                    None => Task::none(),
+                }
+            }
+            Screen::Chat if self.list_keys_ok() => {
+                let ids: Vec<String> = self.chats.iter().map(|chat| chat.id.clone()).collect();
+                match step_from(&ids, self.chat_id.as_ref(), down) {
+                    Some(id) => self.update(Message::SelectChat(id)),
+                    None => Task::none(),
+                }
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// Nothing is in the way of the list keys: no sheet, card, or other screen over the list.
+    fn list_keys_ok(&self) -> bool {
+        self.sheet == Sheet::None
+            && !self.overlay_open()
+            && !self.graph_open
+            && !self.history_open
+            && !self.deleted_open
+            && self.older.is_none()
+            && !self.confirm_delete
+            && (!self.compact() || !self.detail)
+    }
+
+    /// The notes in the order the left list shows them, each once: the pinned ones first when
+    /// nothing is searched, then the groups as they are folded, or the notes that match.
+    fn visible_note_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = Vec::new();
+        let mut add = |id: &str| {
+            if !ids.iter().any(|have| have == id) {
+                ids.push(id.to_owned());
+            }
+        };
+        if self.query.trim().is_empty() && self.tag.is_none() && self.date_filter == DateFilter::Any
+        {
+            for id in &self.pinned {
+                if self.notes.iter().any(|note| note.id == *id) {
+                    add(id);
+                }
+            }
+            for line in group_outline(&self.notes, &self.folded, &self.orders) {
+                if let ListLine::Note { index, .. } = line
+                    && let Some(note) = self.notes.get(index)
+                {
+                    add(&note.id);
+                }
+            }
+        } else {
+            for note in self.shown_in_order() {
+                add(&note.id);
+            }
+        }
+        ids
+    }
+
+    /// The notes of a search or one group, in the order the list draws them.
+    fn shown_in_order(&self) -> Vec<&NoteSummary> {
+        let key = self
+            .tag
+            .as_ref()
+            .map(|tag| group_key(&tag_path(tag)))
+            .filter(|_| self.query.trim().is_empty());
+        let mut shown: Vec<&NoteSummary> = self.notes.iter().collect();
+        if let Some(key) = &key {
+            let by_hand = self.orders.get(key).map_or(&[][..], Vec::as_slice);
+            shown.sort_by(|a, b| {
+                let place = |id: &str| by_hand.iter().position(|have| have == id);
+                match (place(&a.id), place(&b.id)) {
+                    (Some(x), Some(y)) => x.cmp(&y),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => natural_cmp(&a.title, &b.title),
+                }
+            });
+        }
+        shown
+    }
+
+    /// Keep the row that was stepped to in view, by scrolling the list in proportion to where it is.
+    #[allow(clippy::cast_precision_loss)]
+    fn scroll_to_selected_row(&self, ids: &[String]) -> Task<Message> {
+        let Some(at) = self
+            .selected
+            .as_ref()
+            .and_then(|id| ids.iter().position(|have| have == id))
+        else {
+            return Task::none();
+        };
+        let last = ids.len().saturating_sub(1).max(1) as f32;
+        iced::widget::operation::snap_to(
+            iced::widget::Id::new("note-list"),
+            iced::widget::operation::RelativeOffset {
+                x: 0.0,
+                y: at as f32 / last,
+            },
+        )
+    }
+
     fn pick_task(&mut self, down: bool) {
         if self.screen != Screen::Tasks || self.sheet != Sheet::None || self.overlay_open() {
             return;
@@ -6228,12 +6338,9 @@ impl App {
             || self.rename.is_some()
     }
 
-    /// What the palette offers for what is typed: the things it can do, then the notes whose
-    /// titles hold every word. Nothing here is a second copy of anything. Each row is a message
-    /// the window already understands.
-    fn palette_rows(&self) -> Vec<PaletteRow> {
-        let query = self.palette.as_deref().unwrap_or("");
-        let mut actions: Vec<(&str, &str, Message)> = vec![
+    /// What the palette can always do, whatever is open: the label, a hint, and what it runs.
+    fn fixed_actions() -> Vec<(&'static str, &'static str, Message)> {
+        vec![
             ("New note", "Ctrl+N", Message::NewNote),
             (
                 "New note from a template",
@@ -6251,7 +6358,52 @@ impl App {
             ("Find and replace", "Ctrl+H", Message::ReplaceToggle),
             ("Focus mode", "Ctrl+.", Message::ToggleFocus),
             ("Switch light and dark", "", Message::ToggleTheme),
-        ];
+            ("Show or hide the list", "Left panel", Message::ToggleList),
+            (
+                "Show or hide the panel",
+                "Right panel",
+                Message::ToggleContext,
+            ),
+            ("Save the note now", "Ctrl+S", Message::Save),
+            ("Search notes", "Notes", Message::ToggleNoteSearch),
+            ("Search tasks", "Tasks", Message::ToggleTaskSearch),
+            ("Search chats", "Chat", Message::ToggleChatSearch),
+            (
+                "Tasks due today",
+                "Tasks",
+                Message::ShowTaskView(TaskView::Today),
+            ),
+            (
+                "Tasks overdue",
+                "Tasks",
+                Message::ShowTaskView(TaskView::Overdue),
+            ),
+            (
+                "Tasks coming up",
+                "Tasks",
+                Message::ShowTaskView(TaskView::Upcoming),
+            ),
+            (
+                "All open tasks",
+                "Tasks",
+                Message::ShowTaskView(TaskView::Open),
+            ),
+            ("Habits", "Tasks", Message::ShowTaskView(TaskView::Habits)),
+            ("Show or hide done tasks", "Tasks", Message::ToggleDone),
+            ("Clear done tasks", "Tasks", Message::AskClearDone),
+            ("Back up now", "Settings", Message::BackUp),
+            ("Invite someone", "Chat", Message::ShowInvite),
+            ("Undo", "Ctrl+Z", Message::Undo),
+            ("Redo", "Ctrl+Shift+Z", Message::Redo),
+        ]
+    }
+
+    /// What the palette offers for what is typed: the things it can do, then the notes whose
+    /// titles hold every word. Nothing here is a second copy of anything. Each row is a message
+    /// the window already understands.
+    fn palette_rows(&self) -> Vec<PaletteRow> {
+        let query = self.palette.as_deref().unwrap_or("");
+        let mut actions = Self::fixed_actions();
         if self.tag.is_some() {
             actions.push((
                 "Export this group as Markdown",
@@ -6301,6 +6453,11 @@ impl App {
                 "Notes",
                 Message::ToggleHistory,
             ));
+            actions.push((
+                "Delete this note",
+                "Asks first",
+                Message::AskDeleteNote(id.clone()),
+            ));
         }
         let mut rows: Vec<PaletteRow> = actions
             .into_iter()
@@ -6327,7 +6484,8 @@ impl App {
                     run: Message::Select(note.id.clone()),
                 }),
         );
-        rows.truncate(14);
+        // With nothing typed, a short list to choose from. Typing narrows all of them.
+        rows.truncate(if query.trim().is_empty() { 14 } else { 24 });
         rows
     }
 
@@ -6345,6 +6503,11 @@ impl App {
                 | Message::FindOpen
                 | Message::ReplaceToggle
                 | Message::Select(_)
+                | Message::ToggleNoteSearch
+                | Message::Save
+                | Message::Undo
+                | Message::Redo
+                | Message::AskDeleteNote(_)
         );
         let first = if from_notes && self.screen != Screen::Notes {
             self.update(Message::ShowNotes)
@@ -12577,7 +12740,15 @@ impl App {
 
     /// The keys, since most of them have no button to find them by.
     fn keys_section() -> Element<'static, Message> {
-        const KEYS: [(&str, &str); 17] = [
+        const KEYS: [(&str, &str); 22] = [
+            ("Ctrl or Cmd + P", "Find a note or run any action"),
+            ("Ctrl or Cmd + J", "Quick capture a note or a task"),
+            ("Up or Down", "Pick the task before or after, on Tasks"),
+            ("Enter", "Check or uncheck the picked task"),
+            (
+                "Alt + Up or Down",
+                "The note or conversation before or after. On Tasks it moves the picked task",
+            ),
             ("Ctrl or Cmd + S", "Save the note now"),
             ("Ctrl or Cmd + N", "A new note"),
             ("Ctrl or Cmd + F", "Find in the note"),
@@ -15700,6 +15871,18 @@ fn task_frame(inside: Element<'_, Message>, wash: bool) -> Element<'_, Message> 
             }
         })
         .into()
+}
+
+/// The id after (or before) the current one in a list, or the first when none is current. `None`
+/// for an empty list or when the end is reached.
+fn step_from(ids: &[String], current: Option<&String>, down: bool) -> Option<String> {
+    let at = current.and_then(|id| ids.iter().position(|have| have == id));
+    let next = match at {
+        Some(at) if down => at.checked_add(1).filter(|next| *next < ids.len())?,
+        Some(at) => at.checked_sub(1)?,
+        None => 0,
+    };
+    ids.get(next).cloned()
 }
 
 fn task_key(key: &Key, modifiers: iced::keyboard::Modifiers) -> Option<Message> {
@@ -21396,6 +21579,83 @@ mod app_tests {
         assert!(again.my_words.contains("zzquuxword"));
         super::markdown::set_personal_words(&[]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_arrow_keys_step_through_the_notes_as_the_list_shows_them() {
+        let _turn = one_at_a_time();
+        let dir = folder("arrow-notes");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::ShowNotes);
+        let mut notes = Vec::new();
+        for title in ["Bravo", "Alpha", "Charlie"] {
+            notes = write_snapshot(&dir, None, title, "words").expect("write").1;
+        }
+        let _ = app.update(Message::Applied(Ok(notes)));
+        let order = app.visible_note_ids();
+        assert_eq!(order.len(), 3, "each note once: {order:?}");
+        // With none selected, down goes to the first, then on, and stops at the end.
+        let _ = app.update(Message::NudgeTask { up: false });
+        assert_eq!(app.selected.as_ref(), order.first());
+        let _ = app.update(Message::NudgeTask { up: false });
+        assert_eq!(app.selected.as_ref(), order.get(1));
+        let _ = app.update(Message::NudgeTask { up: true });
+        assert_eq!(app.selected.as_ref(), order.first());
+        let _ = app.update(Message::NudgeTask { up: true });
+        assert_eq!(app.selected.as_ref(), order.first(), "stops at the top");
+        // A pinned note leads, and is not listed twice.
+        let last = order.last().cloned().expect("a note");
+        app.pinned = vec![last.clone()];
+        let pinned = app.visible_note_ids();
+        assert_eq!(pinned.first(), Some(&last));
+        assert_eq!(pinned.len(), 3);
+        // Over a sheet the keys are left alone.
+        let _ = app.update(Message::ShowSettings);
+        let before = app.selected.clone();
+        let _ = app.update(Message::NudgeTask { up: false });
+        assert_eq!(app.selected, before);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_palette_reaches_the_actions_the_buttons_do() {
+        let _turn = one_at_a_time();
+        let dir = folder("palette-reach");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        for (typed, label) in [
+            ("overdue", "Tasks overdue"),
+            ("habits", "Habits"),
+            ("search notes", "Search notes"),
+            ("hide the list", "Show or hide the list"),
+            ("back up", "Back up now"),
+            ("invite", "Invite someone"),
+            ("undo", "Undo"),
+            ("done tasks", "Clear done tasks"),
+        ] {
+            app.palette = Some(typed.to_owned());
+            let rows = app.palette_rows();
+            assert!(
+                rows.iter().any(|row| row.label == label),
+                "{typed}: {:?}",
+                rows.iter().map(|row| row.label.clone()).collect::<Vec<_>>()
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stepping_from_nothing_goes_to_the_first_and_stops_at_each_end() {
+        let ids: Vec<String> = ["x", "y"].iter().map(|id| (*id).to_owned()).collect();
+        assert_eq!(super::step_from(&ids, None, true).as_deref(), Some("x"));
+        assert_eq!(
+            super::step_from(&ids, Some(&"x".to_owned()), true).as_deref(),
+            Some("y")
+        );
+        assert_eq!(super::step_from(&ids, Some(&"y".to_owned()), true), None);
+        assert_eq!(super::step_from(&ids, Some(&"x".to_owned()), false), None);
+        assert_eq!(super::step_from(&[], None, true), None);
     }
 
     #[test]

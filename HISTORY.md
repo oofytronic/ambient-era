@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — more of the window is reachable by keyboard
+
+Alt with Up or Down steps through notes and conversations, the palette reaches every action that has a button, and the Keys card lists the keys. Plain arrows were left alone on Notes and Chat on purpose. Focus rings and a contrast test, which were in the plan, are not done, and the window still cannot be read by a screen reader.
+
 ## 2026-12-06 — the personal words can be reviewed
 
 Settings has a Spelling card that lists the words added to the dictionary, with search, add, and remove. Words with accents were already never judged, so they are not underlined and need no entry. Other languages are not done: they would be word lists, with no word endings handled, and are left until a language is asked for.
