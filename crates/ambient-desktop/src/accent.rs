@@ -2,10 +2,12 @@
 //!
 //! The blue is a pair, a light one for the dark theme and a dark one for the light theme. In
 //! OKLCH, a space where equal steps look equal, the two sit at one lightness each (0.70 and 0.38)
-//! and one chroma each (0.11 and 0.089), at the same hue. Every other accent keeps those two
-//! lightnesses and those two chromas and only turns the hue, so a pair keeps the distance between
-//! its light and dark that the blue has, and reads as strongly against its page. Where a hue cannot
-//! hold the chroma inside what a screen can show, the chroma is lowered until it can.
+//! and one chroma each (0.11 and 0.089), at the same hue. Every other accent keeps the dark
+//! theme's lightness and chroma and only turns the hue. On the light theme the same rule made the
+//! warm hues, yellow and orange most of all, a muddy brown, since a dark yellow is brown. So each
+//! of them has its own lightness and chroma there: lighter and stronger, as light as keeps five to
+//! one against the page (the blue is nearer eight), so it still reads as what it is called.
+//! Where a hue cannot hold the chroma inside what a screen can show, the chroma is lowered.
 //!
 //! The choice is one answer for every thread, as the clock's hour setting is, so any code can ask
 //! for the accent without being handed the window's state.
@@ -39,9 +41,8 @@ pub(super) const ALL: [Accent; 8] = [
     Accent::Purple,
 ];
 
-/// Lightness and chroma of the accent on the dark theme, and on the light one.
+/// Lightness and chroma of the accent on the dark theme. Every accent keeps them.
 const DARK: (f32, f32) = (0.704, 0.110);
-const LIGHT: (f32, f32) = (0.379, 0.0887);
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
@@ -94,6 +95,21 @@ impl Accent {
         }
     }
 
+    /// Lightness and chroma on the light theme, each chosen to be as light and as strong as
+    /// keeps five to one against the page.
+    fn light(self) -> (f32, f32) {
+        match self {
+            Self::Blue => (0.379, 0.0887),
+            Self::Teal => (0.475, 0.095),
+            Self::Green => (0.475, 0.115),
+            Self::Yellow => (0.485, 0.125),
+            Self::Orange => (0.500, 0.150),
+            Self::Red => (0.505, 0.160),
+            Self::Pink => (0.505, 0.150),
+            Self::Purple => (0.500, 0.135),
+        }
+    }
+
     /// The color as three bytes, for the dark theme or the light one.
     pub(super) fn rgb(self, dark: bool) -> [u8; 3] {
         // The blue is the one the window was drawn with, so it is exactly that.
@@ -104,7 +120,7 @@ impl Accent {
                 [0x16, 0x44, 0x6F]
             };
         }
-        let (lightness, chroma) = if dark { DARK } else { LIGHT };
+        let (lightness, chroma) = if dark { DARK } else { self.light() };
         from_oklch(lightness, chroma, self.hue())
     }
 
@@ -223,14 +239,16 @@ mod tests {
             let light = contrast(accent.rgb(false), light_page);
             assert!(dark >= 4.5, "{accent:?} on dark: {dark}");
             assert!(light >= 4.5, "{accent:?} on light: {light}");
-            // Within a step of the blue, which is the distance they were asked to keep.
+            // On the dark theme within a step of the blue, which is the distance they keep. On the
+            // light theme lighter than the blue, and still five to one.
             assert!(
                 (dark - blue_dark).abs() < 2.0,
                 "{accent:?} on dark: {dark} against {blue_dark}"
             );
+            assert!(light <= blue_light, "{accent:?} on light: {light} against {blue_light}");
             assert!(
-                (light - blue_light).abs() < 2.0,
-                "{accent:?} on light: {light} against {blue_light}"
+                accent == Accent::Blue || light >= 5.0,
+                "{accent:?} on light: {light}"
             );
         }
     }
