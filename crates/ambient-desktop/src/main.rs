@@ -24,6 +24,7 @@ use iced::{Color, Element, Fill, Font, Size, Task, Theme};
 use image::ImageEncoder;
 use qrcode::QrCode;
 
+mod accent;
 mod backups;
 mod clock;
 mod context;
@@ -170,6 +171,7 @@ struct App {
     system_dark: bool,
     /// Whether things in the window move, and whether the computer asks for less movement.
     motion: profile::Motion,
+    accent: accent::Accent,
     system_still: bool,
     /// When the page last changed tabs, while it is still fading in.
     fade: Option<Instant>,
@@ -863,6 +865,7 @@ enum Message {
     /// A frame of a slide. It changes nothing. Handling it redraws.
     SlideTick,
     PickMotion(profile::Motion),
+    PickAccent(accent::Accent),
     WipeDraft(String),
     ExportNotes,
     /// The group in view as one Markdown file or one page to print.
@@ -1328,6 +1331,7 @@ impl App {
             appearance: profile::Appearance::Dark,
             system_dark: true,
             motion: profile::Motion::System,
+            accent: accent::Accent::Blue,
             system_still: false,
             fade: None,
             loaded: false,
@@ -1525,6 +1529,8 @@ impl App {
         app.system_dark = profile::system_is_dark();
         app.system_still = profile::system_reduces_motion();
         app.motion = saved.motion;
+        app.accent = saved.accent;
+        accent::set(app.accent);
         for (id, name) in profile::load_names(&app.dir) {
             if let Some(key) = id.strip_prefix("key:") {
                 app.people.insert(key.to_owned(), name);
@@ -2473,6 +2479,12 @@ impl App {
             }
             Message::PickAppearance(appearance) => {
                 self.appearance = appearance;
+                self.persist_profile();
+                Task::none()
+            }
+            Message::PickAccent(choice) => {
+                self.accent = choice;
+                accent::set(choice);
                 self.persist_profile();
                 Task::none()
             }
@@ -12427,6 +12439,7 @@ impl App {
             home_zone: self.home_zone.clone(),
             writing: self.writing,
             motion: self.motion,
+            accent: self.accent,
         };
         if let Err(err) = profile::store_profile(&self.dir, &profile) {
             self.message = err;
@@ -13092,10 +13105,53 @@ impl App {
                     .size(14)
                     .color(ink.muted),
                 self.motion_row(),
+                text("Accent color: buttons, links, and what is chosen.")
+                    .size(14)
+                    .color(ink.muted),
+                self.accent_row(),
             ]
             .spacing(12)
             .into(),
         )
+    }
+
+    /// A round swatch for each accent, in the color it has on the theme in use.
+    fn accent_row(&self) -> Element<'_, Message> {
+        let dark = self.is_dark();
+        let mut swatches = row![].spacing(10).align_y(iced::Alignment::Center);
+        for each in accent::ALL {
+            let chosen = self.accent == each;
+            let color = each.color(dark);
+            let ring = self.ink().text;
+            swatches = swatches.push(hover_label(
+                button(
+                    container(space())
+                        .width(24)
+                        .height(24)
+                        .style(move |_theme: &Theme| container::Style {
+                            background: Some(iced::Background::Color(color)),
+                            border: iced::Border {
+                                radius: 12.0.into(),
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }),
+                )
+                .padding(3)
+                .on_press(Message::PickAccent(each))
+                .style(move |_theme: &Theme, _status| button::Style {
+                    background: None,
+                    border: iced::Border {
+                        radius: 16.0.into(),
+                        width: if chosen { 2.0 } else { 0.0 },
+                        color: ring,
+                    },
+                    ..Default::default()
+                }),
+                each.name(),
+            ));
+        }
+        swatches.wrap().vertical_spacing(6).into()
     }
 
     fn motion_row(&self) -> Element<'_, Message> {
@@ -13749,7 +13805,7 @@ impl Ink {
                 bg: Color::from_rgb8(0x1C, 0x19, 0x17),
                 text: Color::from_rgb8(0xED, 0xEA, 0xDE),
                 muted: Color::from_rgb8(0xA8, 0xA2, 0x9E),
-                accent: Color::from_rgb8(0x66, 0xA5, 0xE1),
+                accent: accent::color(true),
                 on_accent: Color::from_rgb8(0x1C, 0x19, 0x17),
                 surface: Color::from_rgb8(0x26, 0x22, 0x20),
                 hairline: Color::from_rgb8(0x3A, 0x34, 0x2E),
@@ -13760,7 +13816,7 @@ impl Ink {
                 bg: Color::from_rgb8(0xED, 0xEA, 0xDE),
                 text: Color::from_rgb8(0x1C, 0x19, 0x17),
                 muted: Color::from_rgb8(0x6B, 0x65, 0x60),
-                accent: Color::from_rgb8(0x16, 0x44, 0x6F),
+                accent: accent::color(false),
                 on_accent: Color::from_rgb8(0xED, 0xEA, 0xDE),
                 surface: Color::from_rgb8(0xE4, 0xE0, 0xD2),
                 hairline: Color::from_rgb8(0xD0, 0xCB, 0xBC),
@@ -17166,20 +17222,27 @@ fn chevron_ink(up: bool, dx: f64, dy: f64) -> bool {
     (-12.0..8.0).contains(&y) && (x - target).abs() < 2.4 && x < 16.0
 }
 
+/// One handle for each accent and theme, made the first time it is asked for. The icons are drawn
+/// in the accent, so a change of accent asks for new ones.
+fn accent_icon(
+    cache: &'static [std::sync::OnceLock<iced_image::Handle>; 16],
+    dark: bool,
+    make: impl FnOnce([u8; 3]) -> Vec<u8>,
+) -> iced_image::Handle {
+    let at = usize::from(accent::current() as u8) * 2 + usize::from(!dark);
+    cache.get(at).map_or_else(
+        || iced_image::Handle::from_bytes(Vec::new()),
+        |slot| {
+            slot.get_or_init(|| iced_image::Handle::from_bytes(make(accent::rgb(dark))))
+                .clone()
+        },
+    )
+}
+
 fn gear_handle(dark: bool) -> iced_image::Handle {
-    use std::sync::OnceLock;
-    static HANDLES: OnceLock<[iced_image::Handle; 2]> = OnceLock::new();
-    let handles = HANDLES.get_or_init(|| {
-        [
-            iced_image::Handle::from_bytes(gear_png([0x66, 0xA5, 0xE1])),
-            iced_image::Handle::from_bytes(gear_png([0x16, 0x44, 0x6F])),
-        ]
-    });
-    if dark {
-        handles[0].clone()
-    } else {
-        handles[1].clone()
-    }
+    static HANDLES: [std::sync::OnceLock<iced_image::Handle>; 16] =
+        [const { std::sync::OnceLock::new() }; 16];
+    accent_icon(&HANDLES, dark, gear_png)
 }
 
 fn gear_png(color: [u8; 3]) -> Vec<u8> {
@@ -17207,19 +17270,9 @@ fn gear_png(color: [u8; 3]) -> Vec<u8> {
 }
 
 fn mode_handle(dark: bool) -> iced_image::Handle {
-    use std::sync::OnceLock;
-    static HANDLES: OnceLock<[iced_image::Handle; 2]> = OnceLock::new();
-    let handles = HANDLES.get_or_init(|| {
-        [
-            iced_image::Handle::from_bytes(mode_png(true, [0x66, 0xA5, 0xE1])),
-            iced_image::Handle::from_bytes(mode_png(false, [0x16, 0x44, 0x6F])),
-        ]
-    });
-    if dark {
-        handles[0].clone()
-    } else {
-        handles[1].clone()
-    }
+    static HANDLES: [std::sync::OnceLock<iced_image::Handle>; 16] =
+        [const { std::sync::OnceLock::new() }; 16];
+    accent_icon(&HANDLES, dark, |color| mode_png(dark, color))
 }
 
 fn mode_png(sun: bool, color: [u8; 3]) -> Vec<u8> {
@@ -22240,6 +22293,9 @@ mod app_tests {
     #[test]
     fn design_tokens_match_the_window() {
         use super::profile::{Density, WriteSize, WriteWidth};
+        // The accent is one answer for every thread, so nothing else may change it meanwhile.
+        let _turn = one_at_a_time();
+        super::accent::set(super::accent::Accent::Blue);
         let tokens = include_str!("../../../design/tokens/tokens.json");
         let has = |key: &str, value: String| {
             let line = format!("\"{key}\": {value}");
@@ -22275,6 +22331,13 @@ mod app_tests {
             );
         }
         has("overdue", quoted(hex(super::OVERDUE)));
+        for each in super::accent::ALL {
+            let (dark, light) = (each.color(true), each.color(false));
+            has(
+                each.key(),
+                format!("[\"{}\", \"{}\"]", hex(dark), hex(light)),
+            );
+        }
         let px = |value: f32| format!("{value}");
         has("body_size_small", px(WriteSize::Small.px()));
         has("body_size_medium", px(WriteSize::Medium.px()));
@@ -22319,6 +22382,38 @@ mod app_tests {
         has("gutter_medium", px(app.gutter_x()));
         at(&mut app, 1400.0);
         has("gutter_wide", px(app.gutter_x()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_accent_is_chosen_in_settings_and_changes_the_colors_drawn_and_is_kept() {
+        use super::accent::{self, Accent};
+        let _turn = one_at_a_time();
+        let dir = folder("accent");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        accent::set(Accent::Blue);
+        assert_eq!(super::Ink::from_dark(true).accent, Accent::Blue.color(true));
+        let _ = app.update(Message::PickAccent(Accent::Green));
+        assert_eq!(app.accent, Accent::Green);
+        assert_eq!(
+            super::Ink::from_dark(true).accent,
+            Accent::Green.color(true)
+        );
+        assert_eq!(
+            super::Ink::from_dark(false).accent,
+            Accent::Green.color(false)
+        );
+        assert_ne!(super::Ink::from_dark(true).accent, Accent::Blue.color(true));
+        // The settings draw with it, and the icons drawn in the accent are new ones.
+        let _ = app.update(Message::ShowSettings);
+        drop(app.view());
+        // It is kept, and read back by a new window on the same folder.
+        assert_eq!(super::profile::load_profile(&dir).accent, Accent::Green);
+        accent::set(Accent::Blue);
+        let (again, _) = App::at(dir.clone());
+        assert_eq!(again.accent, Accent::Green, "the profile says so");
+        accent::set(Accent::Blue);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

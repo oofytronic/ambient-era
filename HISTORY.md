@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-10 — accent colors, and a habit card with room in it
+
+Settings can change the accent from the blue to seven other hues. The pairs keep the lightness and chroma of the light and dark blue and turn only the hue, so each reads as the blue does. A habit on the Habits page is a padded card.
+
 ## 2026-12-09 — the window's work is v0.2, and the network is v0.3
 
 The owner named the work on the window since v0.1 (notes, tasks, habits, menus, settings, speed, all on one computer) v0.2. The relay, sync, and network stage that was v0.2 is now v0.3, with the private groups, the sealed attachments, and content-free push that were beside it. The versions after it move up by one, which fills the empty v0.7: creations are v0.4, weave v0.5, self-host v0.6, and publish v0.7. Tor, the review, and 1.0 keep their numbers. Entries in this file written before today use the old numbers, and so do VISION.md and the session record, which are history. A new row in the ROADMAP says that pins, group order, habit check-ins, and the dictionary follow the notebook to a second computer only after the owner decides each, with an ADR first.

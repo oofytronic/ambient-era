@@ -221,6 +221,8 @@ pub(super) struct Profile {
     pub writing: Writing,
     /// Whether things in the window move.
     pub motion: Motion,
+    /// The color the window is accented in.
+    pub accent: crate::accent::Accent,
     /// Whether, how often, and how many copies of the backup the program makes by itself.
     pub backup_plan: crate::backups::Plan,
     /// Why the last automatic backup could not be made, in a sentence. Empty when nothing is wrong.
@@ -243,6 +245,7 @@ impl Default for Profile {
             home_zone: String::new(),
             writing: Writing::default(),
             motion: Motion::System,
+            accent: crate::accent::Accent::Blue,
             backup_plan: crate::backups::Plan::BY_HAND,
             backup_problem: String::new(),
         }
@@ -259,7 +262,7 @@ pub(super) fn load_profile(dir: &Path) -> Profile {
 pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "could not write settings".to_owned())?;
     let text = format!(
-        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_problem={}\nmotion={}\n{}",
+        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_problem={}\nmotion={}\naccent={}\n{}",
         one_line(&profile.device),
         one_line(&profile.name),
         one_line(&profile.line),
@@ -279,6 +282,7 @@ pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String>
         profile.backup_plan.keep,
         one_line(&profile.backup_problem),
         profile.motion.as_str(),
+        profile.accent.key(),
         profile.writing.store(),
     );
     fs::write(dir.join("profile"), text).map_err(|_| "could not write settings".to_owned())
@@ -1014,6 +1018,8 @@ fn parse_profile(text: &str) -> Profile {
         } else if let Some(value) = line.strip_prefix("backup_keep=") {
             profile.backup_plan.keep =
                 crate::backups::clamp_keep(value.trim().parse().unwrap_or(5));
+        } else if let Some(value) = line.strip_prefix("accent=") {
+            profile.accent = crate::accent::Accent::parse(value.trim());
         } else if let Some(value) = line.strip_prefix("motion=") {
             profile.motion = Motion::parse(value.trim());
         } else if let Some(value) = line.strip_prefix("backup_problem=") {

@@ -12,5 +12,7 @@ This is a check, not a generator. `docs/STACK.md` says the tokens will generate 
 Kotlin. That is not built. Until it is, a new platform reads the JSON directly, and a change here
 needs the same change in the Rust constants.
 
+The accents are a light and a dark color for each of eight hues. They keep the lightness and chroma of the blue pair and turn only the hue (see `accent.rs`), so a new accent is a hue and nothing else.
+
 Not here yet: the colors of the marks in a note (code, strike, done, the gold of a highlight),
 the sizes of the small controls, and the icon set. Those are in `crates/ambient-desktop`.

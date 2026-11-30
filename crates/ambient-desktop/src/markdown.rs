@@ -882,11 +882,7 @@ fn line_block<'a>(
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn mark_format(mark: &Mark, theme: &Theme) -> highlighter::Format<Font> {
     let dark = theme.palette().background.r < 0.5;
-    let accent = if dark {
-        Color::from_rgb8(0x66, 0xA5, 0xE1)
-    } else {
-        Color::from_rgb8(0x16, 0x44, 0x6F)
-    };
+    let accent = super::accent::color(dark);
     let marker = if dark {
         Color::from_rgb8(0x6F, 0x69, 0x64)
     } else {
@@ -982,12 +978,13 @@ fn mark_format(mark: &Mark, theme: &Theme) -> highlighter::Format<Font> {
 }
 
 fn callout_color(kind: u8, dark: bool) -> Color {
+    let (accent_dark, accent_light) = (super::accent::rgb(true), super::accent::rgb(false));
     let (dark_rgb, light_rgb): ([u8; 3], [u8; 3]) = match kind {
         1 | 2 => ([0x7D, 0xC9, 0xA4], [0x1F, 0x7A, 0x4D]),
         3 => ([0xE6, 0xC2, 0x5A], [0x8A, 0x62, 0x10]),
         4 => ([0xE0, 0x8A, 0x86], [0x8F, 0x45, 0x42]),
         5 => ([0xC4, 0xA6, 0xE0], [0x5C, 0x3D, 0x7A]),
-        _ => ([0x66, 0xA5, 0xE1], [0x16, 0x44, 0x6F]),
+        _ => (accent_dark, accent_light),
     };
     let rgb = if dark { dark_rgb } else { light_rgb };
     Color::from_rgb8(rgb[0], rgb[1], rgb[2])
@@ -5202,11 +5199,7 @@ fn look_of(mark: Mark, dark: bool) -> Look {
 }
 
 fn accent(dark: bool) -> Color {
-    if dark {
-        Color::from_rgb8(0x66, 0xA5, 0xE1)
-    } else {
-        Color::from_rgb8(0x16, 0x44, 0x6F)
-    }
+    super::accent::color(dark)
 }
 
 fn look_at(line: &str, at: usize, carry: Carry, at_start: bool, dark: bool) -> Look {

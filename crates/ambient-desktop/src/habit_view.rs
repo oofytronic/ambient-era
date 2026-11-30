@@ -14,6 +14,9 @@ use super::{
     mini_button, mini_handle, serif, vscroll,
 };
 
+/// How wide the page has to be for a habit's seven dots to sit beside its name.
+const HABIT_ONE_ROW: f32 = 520.0;
+
 /// The look of a day's dot.
 fn dot_style(state: Day) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
@@ -356,7 +359,7 @@ impl App {
                 .size(14)
                 .color(ink.muted),
         ]
-        .spacing(6)
+        .spacing(10)
         .width(Fill);
         // On a wide window the bar over the page says Habits. A narrow one has no bar.
         if self.compact() {
@@ -459,35 +462,49 @@ impl App {
                 .align_x(iced::Alignment::Center),
             );
         }
-        let head = row![
-            button(
-                column![
-                    text(habit.name.clone()).size(16),
-                    text(match when_label(habit) {
-                        Some(when) => format!("{} · {when}", habit.schedule.label()),
-                        None => habit.schedule.label(),
-                    })
-                    .size(12)
-                    .color(ink.muted),
-                ]
-                .spacing(2),
-            )
-            .padding(0)
-            .on_press(Message::HabitOpen(key.clone()))
-            .style(ghost_style),
-            space().width(Fill),
-            strip,
-        ]
-        .spacing(12)
-        .align_y(iced::Alignment::Center)
-        .width(Fill);
+        // The name and its schedule are a button of their own, with room round the words so its
+        // wash on hover has an edge to show, and the whole habit is a padded card like the
+        // settings cards, so the words do not run to the edge of the page or touch the dots.
+        let name = button(
+            column![
+                text(habit.name.clone()).size(16),
+                text(match when_label(habit) {
+                    Some(when) => format!("{} · {when}", habit.schedule.label()),
+                    None => habit.schedule.label(),
+                })
+                .size(12)
+                .color(ink.muted),
+            ]
+            .spacing(2),
+        )
+        .padding([4.0, 8.0])
+        .on_press(Message::HabitOpen(key.clone()))
+        .style(ghost_style);
+        // Not enough width for the dots beside the name, so they have the line under it.
+        let head: Element<'_, Message> = if self.pane_inner() < HABIT_ONE_ROW {
+            column![name, container(strip).padding([0.0, 8.0])]
+                .spacing(8)
+                .width(Fill)
+                .into()
+        } else {
+            row![name, space().width(Fill), strip]
+                .spacing(12)
+                .align_y(iced::Alignment::Center)
+                .width(Fill)
+                .into()
+        };
         let mut card = column![head].spacing(6).width(Fill);
         if !going.is_empty() {
-            card = card.push(text(going).size(12).color(ink.muted));
+            card = card.push(container(text(going).size(12).color(ink.muted)).padding([0.0, 8.0]));
         }
-        mouse_area(column![container(card).padding([12.0, 6.0]), hairline()].width(Fill))
-            .on_right_press(Message::OpenContext(Target::Habit(habit.key())))
-            .into()
+        mouse_area(
+            container(card)
+                .padding([12.0, 12.0])
+                .width(Fill)
+                .style(super::section_card),
+        )
+        .on_right_press(Message::OpenContext(Target::Habit(habit.key())))
+        .into()
     }
 
     /// Asking before a habit and its check-ins are erased.
