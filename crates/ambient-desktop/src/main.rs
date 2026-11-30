@@ -257,6 +257,8 @@ struct App {
     confirm_clear: bool,
     /// The Tasks note is shown over the Tasks tab.
     tasks_note_open: bool,
+    /// The Habits note, shown over the Habits view as the Tasks note is over the Tasks tab.
+    habits_note_open: bool,
     /// The due moment of the task being edited.
     edit_due: DueDraft,
     /// The due moment picked for the task being added.
@@ -855,6 +857,7 @@ enum Message {
     BackToList,
     /// Show or close the Tasks note over the Tasks tab.
     ToggleTasksNote,
+    ToggleHabitsNote,
     /// The icon at the top of the right panel: this note's settings, or its links.
     /// The pointer went onto (true) or off (false) a note's row.
     RowHover(String, bool),
@@ -1392,6 +1395,7 @@ impl App {
             hide_done: false,
             confirm_clear: false,
             tasks_note_open: false,
+            habits_note_open: false,
             edit_due: DueDraft::default(),
             new_due: DueDraft::default(),
             cal: None,
@@ -1881,6 +1885,7 @@ impl App {
                 }
                 self.refresh_clock();
                 self.tasks_note_open = false;
+                self.habits_note_open = false;
                 self.rebuild_tasks();
                 self.screen = Screen::Tasks;
                 self.sheet = Sheet::None;
@@ -3240,6 +3245,10 @@ impl App {
                 } else {
                     Task::none()
                 }
+            }
+            Message::ToggleHabitsNote => {
+                self.habits_note_open = !self.habits_note_open;
+                Task::none()
             }
             Message::ToggleTasksNote => {
                 self.tasks_note_open = !self.tasks_note_open;
@@ -6681,7 +6690,7 @@ impl App {
         rows.extend(
             self.catalog
                 .iter()
-                .filter(|note| note.title != "Tasks" && palette_matches(query, &note.title))
+                .filter(|note| !is_foundation_note(note) && palette_matches(query, &note.title))
                 .take(room)
                 .map(|note| PaletteRow {
                     label: if note.title.is_empty() {
@@ -8101,7 +8110,7 @@ impl App {
                 .collect()
         };
         // The Tasks note is the Tasks tab's. It is not in the list of notes.
-        let base = base.into_iter().filter(|note| !is_tasks_note(note));
+        let base = base.into_iter().filter(|note| !is_foundation_note(note));
         // Only the notes changed within the time asked for. One written before notes carried a
         // time has no date, and is left out when a time is asked for.
         let cutoff = self
@@ -8397,7 +8406,7 @@ impl App {
         };
         // One chip for each group, to look at it alone, and a way back to the whole.
         let mut tops: BTreeMap<String, String> = BTreeMap::new();
-        for note in self.catalog.iter().filter(|note| !is_tasks_note(note)) {
+        for note in self.catalog.iter().filter(|note| !is_foundation_note(note)) {
             if let Some((key, shown)) = graph_top(note) {
                 tops.entry(key).or_insert(shown);
             }
@@ -8457,24 +8466,62 @@ impl App {
     }
 
     fn tasks_note_card(&self) -> Element<'_, Message> {
+        self.foundation_card(
+            "The Tasks note",
+            "Every task added here is a line in it. Check one in the list, not here.",
+            self.tasks_note_text().unwrap_or_default(),
+            Message::ToggleTasksNote,
+            None,
+        )
+    }
+
+    /// The Habits note's words, as it is now.
+    fn habits_note_text(&self) -> Option<String> {
+        let id = self.habits_note_id()?;
+        self.task_source(&id).map(|(body, _, _)| body)
+    }
+
+    fn habits_note_card(&self) -> Element<'_, Message> {
+        // Editing is in the note itself, which opens in the editor.
+        let edit = self
+            .habits_note_id()
+            .map(|id| chain_edit(Message::ToggleHabitsNote, Message::OpenAt { id, line: 0 }));
+        self.foundation_card(
+            "The Habits note",
+            "Every habit is a line in it. Check one off in the list, not here. To change a name or a schedule, edit the note.",
+            self.habits_note_text().unwrap_or_default(),
+            Message::ToggleHabitsNote,
+            edit,
+        )
+    }
+
+    /// A card over a tab, showing the note the tab keeps. `edit` is a message that opens it to
+    /// be written in, for a note that is meant to be edited by hand.
+    fn foundation_card(
+        &self,
+        title: &'static str,
+        hint: &'static str,
+        body: String,
+        close: Message,
+        edit: Option<Message>,
+    ) -> Element<'_, Message> {
         let ink = self.ink();
-        let body = self.tasks_note_text().unwrap_or_default();
         let shown = if body.trim().is_empty() {
             "Nothing in it yet.".to_owned()
         } else {
             body
         };
+        let mut head = row![text(title).font(serif()).size(18), space().width(Fill)]
+            .spacing(8)
+            .align_y(iced::Alignment::Center);
+        if let Some(edit) = edit {
+            head = head.push(ghost_label("Edit in the note", edit));
+        }
+        head = head.push(ghost_label("Close", close));
         container(
             column![
-                row![
-                    text("The Tasks note").font(serif()).size(18),
-                    space().width(Fill),
-                    ghost_label("Close", Message::ToggleTasksNote),
-                ]
-                .align_y(iced::Alignment::Center),
-                text("Every task added here is a line in it. Check one in the list, not here.")
-                    .size(12)
-                    .color(ink.muted),
+                head,
+                text(hint).size(12).color(ink.muted),
                 vscroll(text(shown).size(14).width(Fill))
                     .height(Fill)
                     .width(Fill),
@@ -10856,7 +10903,7 @@ impl App {
         let mut found: Vec<(String, String)> = self
             .catalog
             .iter()
-            .filter(|note| !is_tasks_note(note) && has_exact_tag(&note.tags, group))
+            .filter(|note| !is_foundation_note(note) && has_exact_tag(&note.tags, group))
             .map(|note| (note.id.clone(), note.title.clone()))
             .collect();
         order_ids(
@@ -10872,7 +10919,7 @@ impl App {
         let mut members: Vec<(String, String)> = self
             .catalog
             .iter()
-            .filter(|note| !is_tasks_note(note) && in_group(&note.tags, group))
+            .filter(|note| !is_foundation_note(note) && in_group(&note.tags, group))
             .map(|note| (note.id.clone(), note.title.clone()))
             .collect();
         order_ids(
@@ -14514,7 +14561,10 @@ const GROUP_GAP: f32 = 60.0;
 /// apart, with the ones that link to each other kept nearest. All of it is fixed, so the same
 /// notes give the same picture.
 fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32) -> GraphData {
-    let notes: Vec<&NoteSummary> = catalog.iter().filter(|note| !is_tasks_note(note)).collect();
+    let notes: Vec<&NoteSummary> = catalog
+        .iter()
+        .filter(|note| !is_foundation_note(note))
+        .collect();
     let tops: Vec<Option<(String, String)>> = notes.iter().map(|note| graph_top(note)).collect();
     // The second part of the same tag, which is a circle inside the group's circle.
     let subs: Vec<Option<(String, String)>> = notes
@@ -15340,6 +15390,21 @@ fn drop_bar() -> Element<'static, Message> {
 
 fn is_tasks_note(note: &NoteSummary) -> bool {
     note.title == "Tasks" && !note.conflict
+}
+
+fn is_habits_note(note: &NoteSummary) -> bool {
+    note.title == HABITS_NOTE && !note.conflict
+}
+
+/// Close a card, then do something.
+fn chain_edit(first: Message, then: Message) -> Message {
+    Message::Chain(vec![first, then])
+}
+
+/// A note the app keeps for a tab: the Tasks note and the Habits note. They are not in the list
+/// of notes, the groups, the graph, or the palette. Each is opened from its own tab.
+fn is_foundation_note(note: &NoteSummary) -> bool {
+    is_tasks_note(note) || is_habits_note(note)
 }
 
 fn card_style(theme: &Theme) -> container::Style {
@@ -18605,6 +18670,62 @@ mod app_tests {
         let _ = app.update(Message::ShowNotes);
         let _ = app.update(Message::ShowTasks);
         assert!(!app.tasks_note_open, "it is shut on the way back");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_habits_note_is_not_in_the_notes_list_and_opens_over_the_habits_view() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("habits-note-hidden");
+        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::HabitDraft("stretch every weekday".to_owned()));
+        let _ = app.update(Message::HabitAdd);
+        settle(&mut app);
+        assert!(app.catalog.iter().any(|note| note.title == "Habits"));
+        // It is in no list of notes, no group, no graph, and not in the palette.
+        let _ = app.update(Message::ShowNotes);
+        assert!(
+            app.notes.iter().all(|note| note.title != "Habits"),
+            "the notes list"
+        );
+        let graph = super::build_graph(&app.catalog, &[], 1.5);
+        assert!(
+            graph.nodes.iter().all(|node| node.title != "Habits"),
+            "the graph"
+        );
+        app.palette = Some("habits".to_owned());
+        assert!(
+            app.palette_rows().iter().all(|row| row.hint != "Open"),
+            "the palette offers no note called Habits"
+        );
+        app.palette = None;
+        // It opens over the Habits view, and shows the line.
+        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTasks);
+        let _ = app.update(Message::ToggleHabitsNote);
+        assert!(app.habits_note_open);
+        assert!(
+            app.habits_note_text()
+                .is_some_and(|text| text.contains("stretch habit:weekdays")),
+        );
+        drop(app.view());
+        // Edit in the note closes the card and opens the note in the editor.
+        let id = app.habits_note_id().expect("note");
+        let _ = app.update(Message::Chain(vec![
+            Message::ToggleHabitsNote,
+            Message::OpenAt {
+                id: id.clone(),
+                line: 0,
+            },
+        ]));
+        assert!(!app.habits_note_open);
+        assert_eq!(app.selected.as_deref(), Some(id.as_str()));
+        // It is shut on the way back to the tab.
+        let _ = app.update(Message::ShowTasks);
+        let _ = app.update(Message::ToggleHabitsNote);
+        let _ = app.update(Message::ShowNotes);
+        let _ = app.update(Message::ShowTasks);
+        assert!(!app.habits_note_open);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

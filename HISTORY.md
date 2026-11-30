@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-10 — the Habits note is the Habits view's, as the Tasks note is the Tasks tab's
+
+The Habits note was in the list of notes. It is now kept out of the list, the groups, the graph, the search, and the palette, and opens as a card over the Habits view, with a way to edit it. It is still an ordinary note underneath.
+
 ## 2026-12-10 — accent colors, and a habit card with room in it
 
 Settings can change the accent from the blue to seven other hues. The pairs keep the lightness and chroma of the light and dark blue and turn only the hue, so each reads as the blue does. A habit on the Habits page is a padded card.

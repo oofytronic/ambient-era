@@ -245,7 +245,10 @@ mod tests {
                 (dark - blue_dark).abs() < 2.0,
                 "{accent:?} on dark: {dark} against {blue_dark}"
             );
-            assert!(light <= blue_light, "{accent:?} on light: {light} against {blue_light}");
+            assert!(
+                light <= blue_light,
+                "{accent:?} on light: {light} against {blue_light}"
+            );
             assert!(
                 accent == Accent::Blue || light >= 5.0,
                 "{accent:?} on light: {light}"

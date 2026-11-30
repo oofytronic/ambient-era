@@ -932,6 +932,15 @@ fn busy_day(app: &mut App) {
     let _ = app.update(Message::ShowTasks);
 }
 
+fn busy_habits_note(app: &mut App) {
+    app.show_context = true;
+    app.habits_note_open = true;
+    let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+    app.habits_note_open = true;
+    let _ = app.update(Message::ShowTasks);
+    app.habits_note_open = true;
+}
+
 fn busy_menu(app: &mut App) {
     // At the far corner, so the menu has to be kept inside the window to stay clear of its edge.
     super::context::note_pointer(Point::new(5000.0, 5000.0));
@@ -970,6 +979,10 @@ fn busy_states() -> Vec<Busy> {
             Box::new(busy_settings),
         ),
         ("the day with tasks and a habit by time", Box::new(busy_day)),
+        (
+            "the Habits note card over the Habits view",
+            Box::new(busy_habits_note),
+        ),
         ("a right-press menu in the far corner", Box::new(busy_menu)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
@@ -1002,6 +1015,7 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.backup_problem.clear();
             app.habit_open = None;
             app.habit_confirm = None;
+            app.habits_note_open = false;
             app.context = None;
             app.task_pick = None;
             let _ = app.update(Message::ShowNotes);

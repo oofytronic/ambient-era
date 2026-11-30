@@ -354,6 +354,10 @@ impl App {
                 .align_y(iced::Alignment::Center),
         );
         page = page.push(self.habit_preview());
+        // The note the habits are lines of is opened from here, as the Tasks note is from the Tasks tab.
+        if self.habits_note_id().is_some() {
+            page = page.push(ghost_label("The Habits note", Message::ToggleHabitsNote));
+        }
         let mut list = column![
             text("Check one off when you do it. A missed day does not undo the others.")
                 .size(14)
@@ -397,7 +401,22 @@ impl App {
                 .spacing(4),
             );
         }
-        page.push(vscroll(list).height(Fill).width(Fill)).into()
+        let page = page.push(vscroll(list).height(Fill).width(Fill));
+        if self.habits_note_open {
+            return iced::widget::stack![
+                page,
+                container(self.habits_note_card())
+                    .width(Fill)
+                    .height(Fill)
+                    .align_x(iced::alignment::Horizontal::Center)
+                    .align_y(iced::alignment::Vertical::Center)
+                    .padding(12),
+            ]
+            .width(Fill)
+            .height(Fill)
+            .into();
+        }
+        page.into()
     }
 
     /// Under the field: what the typed words will be added as.
