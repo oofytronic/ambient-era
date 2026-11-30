@@ -2,6 +2,8 @@
 
 For the next agent. Written 2026-11-20 at the end of a long working session with the owner. Read [AGENTS.md](../AGENTS.md) first, then this, then [session-2026-11-19-to-20.md](session-2026-11-19-to-20.md) for the story and [open-items.md](open-items.md) for what is undone.
 
+**What to do next is [v0.3-plan.md](v0.3-plan.md):** the order of work to get from one computer to two, who does each part, and what the owner has to decide first.
+
 ## State
 
 - v0.1 is declared. It is notes on one computer, in the Linux window (Aerodash, `crates/ambient-desktop`). v0.2 (named 2026-12-09) is the window grown up on one computer: everything in the lists below. v0.3 is the relay, sync, and the network, with groups and sealed chat files that are already built on this computer. The second computer, a real 1:1, and the phone push are the end of v0.3 and have not been checked.

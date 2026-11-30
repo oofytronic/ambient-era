@@ -78,6 +78,8 @@ The network track in [docs/network/README.md](docs/network/README.md) is how a s
 
 Also here, because they only matter once there is a second computer, and each needs a decision and an ADR before any code: what follows the notebook. Pins, the order of a group, habit check-ins, and the personal dictionary are plain files on one computer today. A check-in is "done on this day", which two computers must combine as a union, not by keeping both versions as notes do. Which of these sync, and by what rule, is the owner's call.
 
+How to get there, in order, with who does each part: [docs/v0.3-plan.md](docs/v0.3-plan.md).
+
 **Exit, last.** The owner uses the notes on a second computer for real work, and uses 1:1 with at least one person, including an offline gap and one restore from the recovery phrase. A green test run is not the exit. Groups and attachments are not this exit.
 
 Not in v0.3: rooms of hundreds, a group ratchet, MLS.

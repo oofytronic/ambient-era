@@ -1,8 +1,8 @@
 # Open items
 
-Everything that is undecided, unbuilt, unverified, or unfixed as of 2026-11-20, in one place. [ROADMAP.md](../ROADMAP.md) is the order of the work. This is the loose ends. When one is closed, delete its line and say so in [HISTORY.md](../HISTORY.md).
+Everything that is undecided, unbuilt, unverified, or unfixed, in one place. Last read through on 2026-11-30. [ROADMAP.md](../ROADMAP.md) is the order of the work. This is the loose ends. When one is closed, delete its line and say so in [HISTORY.md](../HISTORY.md).
 
-How it got here is [session-2026-11-19-to-20.md](session-2026-11-19-to-20.md).
+How it got here is [session-2026-11-19-to-20.md](session-2026-11-19-to-20.md). The way to v0.3 is [v0.3-plan.md](v0.3-plan.md).
 
 ## Needs the owner
 
@@ -217,4 +217,4 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 
 ## Still scaffolds
 
-`ambient-core`, `ambient-sync`, `ambient-capabilities`, `ambient-docs`, and `ambient-ffi` have no behavior. The v0.1 exit in [ROADMAP.md](../ROADMAP.md) is the owner using it daily on one computer. It was declared on 2026-11-20 and that use has started. The first v0.2 exit is not met: the owner on a second computer for real notes, one 1:1 with one other person, an offline gap, and one restore from the phrase. A green test run is not that.
+`ambient-core`, `ambient-sync`, `ambient-capabilities`, `ambient-docs`, and `ambient-ffi` have no behavior. The v0.1 exit in [ROADMAP.md](../ROADMAP.md) is the owner using it daily on one computer. It was declared on 2026-11-20 and that use has started. The first v0.3 exit is not met: the owner on a second computer for real notes, one 1:1 with one other person, an offline gap, and one restore from the phrase. A green test run is not that.

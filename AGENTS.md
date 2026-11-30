@@ -16,6 +16,7 @@ Guidance for AI coding agents and human contributors. Each crate under `crates/`
 10. [docs/agent-layer.md](docs/agent-layer.md): the agent note, kept as written. Not v0.1. [docs/agents.md](docs/agents.md) is how to read it.
 11. [docs/platforms.md](docs/platforms.md): what a new platform supplies, and the rules that keep the core portable.
 12. [docs/handoff.md](docs/handoff.md): start here if you are taking over from another agent. Then [docs/session-2026-11-19-to-20.md](docs/session-2026-11-19-to-20.md): what changed most recently, in order, with what was measured. [docs/open-items.md](docs/open-items.md): what is still open, and who has to decide it.
+13. [docs/v0.3-plan.md](docs/v0.3-plan.md): the way from one computer to two, in order. Start here for the next stage of work.
 
 ## Commands
 
