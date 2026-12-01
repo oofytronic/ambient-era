@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — a space at the end of a wrapped line moves the caret, and the graph nests as deep as a tag
+
+A space typed at the end of a wrapped line did not move the caret. The row was cut after the last word, so the space was in no row, and the caret stayed by the letter. Spaces after the last word are now in the last row. The graph drew the second part of a tag as a circle and stopped, so `legendarium/stories/epic-1/book-1` had Legendarium, Stories, and then the notes as dots. Each part is now a circle inside the one before it, as deep as the tag goes. Both have a test.
+
 ## 2026-12-01 — the note's caret is drawn again
 
 The writing page showed no caret until a key was pressed. The line being typed in is inside `Anchored`, so the link suggestions can float under it, and `Anchored` did not pass an operation on to what it held. `focus("note-body")` never found the editor, so it was never focused, and a focused editor is the only one that draws a caret. `Anchored` now passes operations to its anchor. A headless test draws a frame with the editor focused and one without, and asks that they differ, on an empty line, in a word, and in an empty note. It is the one test that reads pixels back.

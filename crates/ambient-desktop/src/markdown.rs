@@ -6595,6 +6595,11 @@ fn wrap_by(
         if pushed_split {
             continue;
         }
+        // Spaces after the last word are the last row's: the caret goes after them. Left out, a
+        // space typed at the end of a wrapped line moved nothing.
+        if cursor >= line.len() && row_end > row_start {
+            row_end = line.len();
+        }
         if row_end <= row_start {
             let cut = step_char(line, row_start).min(line.len());
             if cut <= row_start {
@@ -9313,5 +9318,19 @@ mod tests {
         );
         assert_eq!(wide.len(), 1);
         assert_eq!(wide.first().cloned(), Some(0..5));
+    }
+
+    #[test]
+    fn spaces_at_the_end_of_a_wrapped_line_belong_to_its_last_row() {
+        let width = |text: &str, _exact: bool| {
+            f32::from(u16::try_from(text.chars().count()).unwrap_or(u16::MAX))
+        };
+        // The caret goes after the space typed at the end, so the row has to reach it.
+        let rows = super::wrap_by("one two three ", 7.0, 0..0, width);
+        assert_eq!(rows, vec![0..7, 8..14]);
+        let more = super::wrap_by("one two three   ", 7.0, 0..0, width);
+        assert_eq!(more, vec![0..7, 8..16]);
+        // A line with no wrap keeps them too, and a space between rows still is not drawn.
+        assert_eq!(super::wrap_by("one ", 7.0, 0..0, width), vec![0..4]);
     }
 }

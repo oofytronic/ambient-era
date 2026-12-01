@@ -14781,7 +14781,8 @@ struct GraphNode {
 #[derive(Debug)]
 struct GraphGroup {
     name: String,
-    /// 0 for a group of its own, 1 for a circle inside one, made by the second part of a tag.
+    /// 0 for a group of its own, 1 for a circle inside one, made by the second part of a tag, 2 for
+    /// one inside that, and so on.
     depth: usize,
     shade: Option<usize>,
     x: f32,
@@ -14816,18 +14817,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
         .filter(|note| !is_foundation_note(note))
         .collect();
     let tops: Vec<Option<(String, String)>> = notes.iter().map(|note| graph_top(note)).collect();
-    // The second part of the same tag, which is a circle inside the group's circle.
-    let subs: Vec<Option<(String, String)>> = notes
-        .iter()
-        .map(|note| {
-            note.tags.iter().find_map(|tag| {
-                let parts = tag_path(tag);
-                parts.first()?;
-                let sub = *parts.get(1)?;
-                Some((sub.to_lowercase(), sub.to_owned()))
-            })
-        })
-        .collect();
+    let trails = note_trails(&notes);
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for (key, shown) in tops.iter().flatten() {
         names.entry(key.clone()).or_insert_with(|| shown.clone());
@@ -14852,7 +14842,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
         .collect();
 
     // Each group on its own: dots in a sunflower, then a few rounds to bring linked dots close.
-    let (local, radius, inner) = settle_all(&group_of, count, &subs, &edges);
+    let (local, radius, inner) = settle_all(&group_of, count, &trails, &edges);
 
     // The groups apart from each other, nearest where they link most.
     let between = links_between(&edges, &group_of, count);
@@ -14879,7 +14869,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
         let (cx, cy) = centers.get(group).copied().unwrap_or((0.0, 0.0));
         groups.push(GraphGroup {
             name: circle.name,
-            depth: 1,
+            depth: circle.depth,
             shade: (group < keys.len()).then_some(group),
             x: cx + circle.x,
             y: cy + circle.y,
@@ -14958,7 +14948,7 @@ type Settled = (Vec<(f32, f32)>, Vec<f32>, Vec<(usize, SubCircle)>);
 fn settle_all(
     group_of: &[usize],
     count: usize,
-    subs: &[Option<(String, String)>],
+    trails: &[Trail],
     edges: &[(usize, usize)],
 ) -> Settled {
     let total = group_of.len();
@@ -14969,7 +14959,7 @@ fn settle_all(
         let members: Vec<usize> = (0..total)
             .filter(|&index| group_of.get(index) == Some(&group))
             .collect();
-        let nested = settle_nested(&members, subs, edges, total);
+        let nested = settle_nested(&members, trails, 0, edges, total);
         for (&index, &spot) in members.iter().zip(&nested.spots) {
             if let Some(held) = local.get_mut(index) {
                 *held = spot;
@@ -14991,9 +14981,11 @@ fn graph_top(note: &NoteSummary) -> Option<(String, String)> {
     })
 }
 
-/// A circle inside a group's circle, in the group's own coordinates.
+/// A circle inside a group's circle, in the group's own coordinates. `depth` is how many circles
+/// it is inside, the group's own being none: the second part of a tag is 1, the third is 2.
 struct SubCircle {
     name: String,
+    depth: usize,
     x: f32,
     y: f32,
     r: f32,
@@ -15006,20 +14998,62 @@ struct Nested {
     circles: Vec<SubCircle>,
 }
 
-/// A group's notes laid out. Notes with the same second part of their tag are a circle of their
-/// own inside the group, the circles are set apart like groups are, and the notes with no second
-/// part are loose among them. With no second parts it is the plain group.
-#[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
+/// The parts of a note's first tag after its first, each as a lowercase key and the name as
+/// written. `legendarium/stories/epic-1/book-1` has `stories`, `epic-1` and `book-1`.
+type Trail = Vec<(String, String)>;
+
+/// The rest of each note's first tag, each part a circle inside the one before it.
+fn note_trails(notes: &[&NoteSummary]) -> Vec<Trail> {
+    notes
+        .iter()
+        .map(|note| {
+            note.tags
+                .iter()
+                .find_map(|tag| {
+                    let parts = tag_path(tag);
+                    parts.first()?;
+                    Some(
+                        parts
+                            .iter()
+                            .skip(1)
+                            .map(|part| (part.to_lowercase(), (*part).to_owned()))
+                            .collect::<Trail>(),
+                    )
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Notes with no circle of their own, laid out as a plain group with room round them.
+fn settle_loose(notes: &[usize], edges: &[(usize, usize)], pad: f32) -> Nested {
+    let spots = settle_group(notes, edges);
+    let far = spots
+        .iter()
+        .fold(0.0_f32, |far, &(x, y)| far.max(x.hypot(y)));
+    Nested {
+        spots,
+        radius: far + pad,
+        circles: Vec::new(),
+    }
+}
+
+/// A group's notes laid out. Notes with the same part of their tag at this level are a circle of
+/// their own inside the group, and the same is done again inside each circle for the next part,
+/// as deep as the tags go. The circles are set apart like groups are, and the notes with no part
+/// at this level are loose among them. With no parts it is the plain group.
+#[allow(clippy::cast_precision_loss)]
 fn settle_nested(
     members: &[usize],
-    subs: &[Option<(String, String)>],
+    trails: &[Trail],
+    level: usize,
     edges: &[(usize, usize)],
     total: usize,
 ) -> Nested {
     let mut named: BTreeMap<String, (String, Vec<usize>)> = BTreeMap::new();
     let mut loose: Vec<usize> = Vec::new();
     for &note in members {
-        match subs.get(note).and_then(Option::as_ref) {
+        match trails.get(note).and_then(|trail| trail.get(level)) {
             Some((key, shown)) => named
                 .entry(key.clone())
                 .or_insert_with(|| (shown.clone(), Vec::new()))
@@ -15028,16 +15062,14 @@ fn settle_nested(
             None => loose.push(note),
         }
     }
+    // A circle inside another sits closer to its edge than a group does to its dots.
+    let pad = if level == 0 {
+        GROUP_PAD
+    } else {
+        GROUP_PAD * 0.6
+    };
     if named.is_empty() {
-        let spots = settle_group(members, edges);
-        let far = spots
-            .iter()
-            .fold(0.0_f32, |far, &(x, y)| far.max(x.hypot(y)));
-        return Nested {
-            spots,
-            radius: far + GROUP_PAD,
-            circles: Vec::new(),
-        };
+        return settle_loose(members, edges, pad);
     }
     let mut parts: Vec<(Option<String>, Vec<usize>)> = named
         .into_values()
@@ -15047,7 +15079,7 @@ fn settle_nested(
         parts.push((None, loose));
     }
     let mut part_of = vec![usize::MAX; total];
-    let mut inside: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut inside: Vec<Nested> = Vec::new();
     let mut radii: Vec<f32> = Vec::new();
     for (at, (shown, notes)) in parts.iter().enumerate() {
         for &note in notes {
@@ -15055,18 +15087,13 @@ fn settle_nested(
                 *slot = at;
             }
         }
-        let spots = settle_group(notes, edges);
-        let far = spots
-            .iter()
-            .fold(0.0_f32, |far, &(x, y)| far.max(x.hypot(y)));
-        radii.push(
-            far + if shown.is_some() {
-                GROUP_PAD * 0.6
-            } else {
-                DOT_ROOM * 0.4
-            },
-        );
-        inside.push(spots);
+        let laid = if shown.is_some() {
+            settle_nested(notes, trails, level + 1, edges, total)
+        } else {
+            settle_loose(notes, edges, DOT_ROOM * 0.4)
+        };
+        radii.push(laid.radius);
+        inside.push(laid);
     }
     let between = links_between(edges, &part_of, parts.len());
     let mut centers = place_groups(&radii, &between, GROUP_GAP * 0.35, 1.0);
@@ -15082,14 +15109,11 @@ fn settle_nested(
     let mut spots = vec![(0.0_f32, 0.0_f32); members.len()];
     let mut circles = Vec::new();
     let mut reach = 0.0_f32;
-    for (at, (shown, notes)) in parts.iter().enumerate() {
+    for (at, ((shown, notes), laid)) in parts.iter().zip(inside).enumerate() {
         let (cx, cy) = centers.get(at).copied().unwrap_or((0.0, 0.0));
         let r = radii.get(at).copied().unwrap_or(0.0);
         reach = reach.max(cx.hypot(cy) + r);
-        for (&note, &(x, y)) in notes
-            .iter()
-            .zip(inside.get(at).map_or(&[][..], Vec::as_slice))
-        {
+        for (&note, &(x, y)) in notes.iter().zip(&laid.spots) {
             if let Some(slot) = members
                 .iter()
                 .position(|&member| member == note)
@@ -15101,15 +15125,22 @@ fn settle_nested(
         if let Some(name) = shown {
             circles.push(SubCircle {
                 name: name.clone(),
+                depth: level + 1,
                 x: cx,
                 y: cy,
                 r,
             });
+            // The circles inside it, drawn after it, in the group's coordinates.
+            circles.extend(laid.circles.into_iter().map(|inner| SubCircle {
+                x: cx + inner.x,
+                y: cy + inner.y,
+                ..inner
+            }));
         }
     }
     Nested {
         spots,
-        radius: reach + GROUP_PAD * 0.6,
+        radius: reach + pad,
         circles,
     }
 }
@@ -20681,6 +20712,54 @@ mod app_tests {
                 .iter()
                 .all(|g| g.depth == 0)
         );
+    }
+
+    #[test]
+    fn every_part_of_a_tag_is_a_circle_inside_the_one_before_it() {
+        let _turn = one_at_a_time();
+        let deep = "Legendarium/Stories/Epic 1/Book 1";
+        let catalog = vec![
+            summary("a", &[deep]),
+            summary("b", &[deep]),
+            summary("c", &["Legendarium/Stories/Epic 1"]),
+            summary("d", &["Legendarium/Stories/Epic 2/Book 1"]),
+            summary("e", &["Legendarium"]),
+        ];
+        let graph = super::build_graph(&catalog, &[], 1.5);
+        let at = |depth: usize| -> Vec<&str> {
+            graph
+                .groups
+                .iter()
+                .filter(|g| g.depth == depth)
+                .map(|g| g.name.as_str())
+                .collect()
+        };
+        assert_eq!(at(0), ["Legendarium"]);
+        assert_eq!(at(1), ["Stories"]);
+        assert_eq!(at(2), ["Epic 1", "Epic 2"]);
+        assert_eq!(at(3), ["Book 1", "Book 1"]);
+        // Each circle is inside the one it is a part of, so every one is inside the group.
+        let top = graph.groups.iter().find(|g| g.depth == 0).expect("top");
+        for circle in &graph.groups {
+            assert!(
+                (circle.x - top.x).hypot(circle.y - top.y) + circle.r <= top.r + 0.01,
+                "{circle:?} is not inside {top:?}"
+            );
+        }
+        // The dots of the first book are inside a depth three circle that is inside Epic 1.
+        let epic = graph
+            .groups
+            .iter()
+            .find(|g| g.name == "Epic 1")
+            .expect("epic");
+        let dot = graph.nodes.iter().find(|n| n.id == "a").expect("dot");
+        let book = graph
+            .groups
+            .iter()
+            .filter(|g| g.depth == 3)
+            .find(|g| (dot.x - g.x).hypot(dot.y - g.y) <= g.r)
+            .expect("a book around the dot");
+        assert!((book.x - epic.x).hypot(book.y - epic.y) + book.r <= epic.r + 0.01);
     }
 
     #[test]
