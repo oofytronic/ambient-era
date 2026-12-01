@@ -36,7 +36,7 @@ These are not for an agent to settle.
 - **A link field beside the tags.** The owner liked the idea of adding a link to a note from the top, as a chip with a picker like the tag field. Links are still written as `[[ ]]` in the body. The field would store them on the hidden line like tags, and the panel would read both.
 - **Group order does not sync.** Notes in a group are alphabetical, and can be moved by hand with a grip. The hand order is a plain local file, `order`, so a second computer would show alphabetical order. Syncing it needs a place in the log, which is a record with its own merge rule, so it needs an ADR. A group also has no text of its own. A note in two groups is ordered separately in each.
 - **Drag is by the grip only,** and only inside one group. There is no moving a note to another group by dragging, no keyboard way to reorder, and no way to clear a hand order except moving notes back.
-- **The graph.** It lays out once and does not animate, pan, or zoom. Past thirty notes the titles are shown only on hover or for the open note. A click opens a note. Only the top of a group path is a circle, so `Novel/Part 1` is not a circle inside `Novel`. There is no filter, and no way to show only one group.
+- **The graph.** It lays out once and does not animate, pan, or zoom. Past thirty notes the titles are shown only on hover or for the open note. A click opens a note. There is no filter.
 - **Reading a group** is in title order. There is no hand-set order, and no per-group word count.
 
 ## The web, after Linux and Mac
@@ -103,7 +103,10 @@ No layout here has been seen in a real window. The width checks measure the layo
 
 - **A rename leaves the old tag in older versions.** Version history and a restored version show the tag as it was.
 - **A note with two versions is skipped by a rename,** and the card says how many. Settle the two versions, then rename again.
-- **Only two levels of the graph are circles.** `Novel/Part 1/Draft` shows `Part 1` as a circle, and its notes are in it.
+- **A link to a group** is `[[#Legendarium/Stories]]` in the writing, at any depth, from any note. It is a link and not membership: the note stays in its own groups. The graph draws a dashed line from the note's dot to the edge of that circle (none when the dot is already inside it) and keeps the two groups near. The note's panel lists the groups it links to, and a group in view lists the notes that link to it. Typing `[[` offers groups under the notes, `[[#` only groups, and the right-press menu in the writing has Link to a group.
+- **A group cannot be where a link starts.** A group has no writing of its own to hold one. Only a note links to a group, and only a note's link to a note shows in the note's panel.
+- **Renaming a group does not rewrite links to it.** `[[#Old name]]` is drawn as a link that does not resolve until it is edited. The renamed group's notes follow, and the links in other notes do not yet.
+- **A link to a group is not in the graph's picture when its group is not.** With one group in view, links to the others are left out.
 - **The graph is not saved:** its group and zoom are forgotten when it is closed.
 - **Which facts the panel shows is one choice for every note.** A choice for each note would have to be saved on the note, which is a format decision.
 

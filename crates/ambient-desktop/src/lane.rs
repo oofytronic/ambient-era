@@ -51,6 +51,12 @@ pub(super) struct SideDone {
     /// Every link between two notes, from id to id. Drawn by the graph.
     pub edges: Vec<(String, String)>,
     pub backlinks: Vec<(String, String)>,
+    /// Every link from a note to a group, as the note's id and the group's key.
+    pub group_edges: Vec<(String, String)>,
+    /// The groups the open note links to, as key and the path as written.
+    pub group_links_to: Vec<(String, String)>,
+    /// The notes that link to a group, by the group's key, as id and title: for the group in view.
+    pub group_backlinks: Vec<(String, Vec<(String, String)>)>,
     pub known: BTreeSet<String>,
 }
 
@@ -270,6 +276,37 @@ pub(super) fn files_of(book: &Notebook) -> Vec<NoteFile> {
     files
 }
 
+/// A group a note is in, and every group that holds it, as `#key`: what a link to a group can
+/// resolve.
+fn add_group_keys(row: &NoteFile, known: &mut BTreeSet<String>) {
+    let (_, meta) = ambient_cli::split_note_meta(&row.body);
+    for tag in &meta.tags {
+        let parts = super::tag_path(tag);
+        for end in 1..=parts.len() {
+            known.insert(format!(
+                "#{}",
+                super::group_key(parts.get(..end).unwrap_or(&[]))
+            ));
+        }
+    }
+}
+
+/// The notes that link to each group, by the group's key, as id and title.
+fn group_backlinks_of(
+    edges: &[(String, String)],
+    title_of: &dyn Fn(&str) -> String,
+) -> Vec<(String, Vec<(String, String)>)> {
+    let mut by_group: std::collections::BTreeMap<String, Vec<(String, String)>> =
+        std::collections::BTreeMap::new();
+    for (id, key) in edges {
+        by_group
+            .entry(key.clone())
+            .or_default()
+            .push((id.clone(), title_of(id)));
+    }
+    by_group.into_iter().collect()
+}
+
 pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
     let rows = overlay(files, open);
     // What each note links to, read once. The reading pieces and the graph both use it.
@@ -281,8 +318,21 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
         })
         .collect();
     let mut edges: Vec<(String, String)> = Vec::new();
+    let mut group_edges: Vec<(String, String)> = Vec::new();
     for (row, targets) in rows.iter().zip(&targets_of) {
         for target in targets {
+            // `#Legendarium/Stories` is a group, not a note.
+            if let Some(path) = target.strip_prefix('#') {
+                let key = super::group_key(&super::tag_path(path));
+                if !key.is_empty()
+                    && !group_edges
+                        .iter()
+                        .any(|(from, to)| *from == row.id && *to == key)
+                {
+                    group_edges.push((row.id.clone(), key));
+                }
+                continue;
+            }
             if let Some(other) = rows.iter().find(|other| same_piece(target, other))
                 && other.id != row.id
                 && !edges
@@ -322,12 +372,32 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
         if !row.title.is_empty() {
             known.insert(row.title.to_lowercase());
         }
+        add_group_keys(row, &mut known);
     }
+    let group_links_to = open
+        .selected
+        .as_ref()
+        .and_then(|id| {
+            let at = rows.iter().position(|row| row.id == *id)?;
+            Some(
+                targets_of
+                    .get(at)?
+                    .iter()
+                    .filter_map(|target| target.strip_prefix('#'))
+                    .map(|path| (super::group_key(&super::tag_path(path)), path.to_owned()))
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    let group_backlinks = group_backlinks_of(&group_edges, &title_of);
     let backlinks = backlinks_of(&rows, open);
     SideDone {
         links_to,
         edges,
         backlinks,
+        group_edges,
+        group_links_to,
+        group_backlinks,
         known,
     }
 }

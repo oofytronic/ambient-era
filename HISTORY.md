@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — a note can link to a group
+
+The owner wanted a short story tagged `short-stories` to link to the `legendarium` group, with relations able to come from anywhere and go anywhere. `[[#Legendarium/Stories/Epic 1]]` in a note is a link to that group, at any depth. It is a link and not a second membership: the story stays in `short-stories`. The graph draws a dashed line from its dot to the edge of that circle and keeps the two groups near, the panel lists the groups a note links to, and a group in view lists the notes that link to it. `[[` offers groups after the notes, `[[#` offers only groups, and the right-press menu in the writing has Link to a group. Nothing on the wire changed, since it is a line in the sealed body like any other link. Not done: a group as the place a link starts, and links following a group when it is renamed.
+
 ## 2026-12-01 — a space at the end of a wrapped line moves the caret, and the graph nests as deep as a tag
 
 A space typed at the end of a wrapped line did not move the caret. The row was cut after the last word, so the space was in no row, and the caret stayed by the letter. Spaces after the last word are now in the last row. The graph drew the second part of a tag as a circle and stopped, so `legendarium/stories/epic-1/book-1` had Legendarium, Stories, and then the notes as dots. Each part is now a circle inside the one before it, as deep as the tag goes. Both have a test.

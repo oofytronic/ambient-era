@@ -3796,7 +3796,9 @@ fn wiki_missing(line: &str, start: usize, end: usize) -> bool {
         let Some(known) = known.as_ref() else {
             return false;
         };
-        if is_note_id(&target) {
+        if let Some(path) = target.strip_prefix('#') {
+            !known.contains(&format!("#{}", super::group_key(&super::tag_path(path))))
+        } else if is_note_id(&target) {
             !known.contains(&target)
         } else {
             !known.contains(&target.to_lowercase())

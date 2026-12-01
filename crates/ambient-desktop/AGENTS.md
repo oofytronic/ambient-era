@@ -61,7 +61,7 @@ A note's link is a hidden line, `%%ambient-link: https://...%%`, at the end of i
 
 Renaming or merging a group rewrites the tag line of every note in it, as a new snapshot each, through `apply_notes`. The open note is changed in the editor and saved as an edit, so it never races a second write. A note with two versions is left alone and counted. The order, folds, and group in view that this computer keeps by group key follow the new name. Older versions of a note keep the old tag. That is how the log works, and it is not a bug.
 
-The graph draws each part of a tag after the first as a circle inside the one before it, as deep as the tag goes (`settle_nested`, which calls itself for each level, and `GraphGroup::depth`), limits itself to one group (`graph_group`), and is panned and zoomed by `GraphCam`, which `GraphView::fit` applies to every dot the same way.
+A link to a group is `[[#path]]` in the writing. `lane::compute` reads it as a group edge by key and adds each group a note is in, and each group that holds it, as `#key` to what a link can resolve. It is never a membership, so do not make it one. The graph draws each part of a tag after the first as a circle inside the one before it, as deep as the tag goes (`settle_nested`, which calls itself for each level, and `GraphGroup::depth`), limits itself to one group (`graph_group`), and is panned and zoomed by `GraphCam`, which `GraphView::fit` applies to every dot the same way.
 
 The settings panel lists facts about the open note (`NOTE_FACTS`). Which are hidden is a local `props` file and applies to every note. It is not saved on a note.
 

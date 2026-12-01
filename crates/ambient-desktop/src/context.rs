@@ -344,6 +344,7 @@ impl App {
             each.rule = at == 0;
             items.push(each);
         }
+        items.push(item("Link to a group", "[[#", Message::StartGroupLink));
         let text = self.body.text();
         if markdown::word_at(&text, self.body.caret_byte()).is_some() {
             items.push(after(item(

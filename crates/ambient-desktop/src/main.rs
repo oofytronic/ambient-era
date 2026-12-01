@@ -431,6 +431,10 @@ struct App {
     links_to: Vec<(String, String)>,
     /// Every link between two notes, from id to id.
     graph_edges: Vec<(String, String)>,
+    /// Links from notes to groups: every one for the graph, the open note's, and by group.
+    group_edges: Vec<(String, String)>,
+    group_links_to: Vec<(String, String)>,
+    group_backlinks: Vec<(String, Vec<(String, String)>)>,
     /// The graph is shown in place of the note.
     graph_open: bool,
     /// The list of deleted notes is shown in place of the note.
@@ -537,6 +541,12 @@ enum Message {
     AddTag,
     RemoveTag(String),
     CompleteLink(String),
+    /// Finish an open `[[` as a link to a group, by its path as written.
+    CompleteGroupLink(String),
+    /// Start a link to a group at the caret: `[[#`, and the groups to pick from.
+    StartGroupLink,
+    /// Look at one group in the notes list.
+    OpenGroup(String),
     CompleteVersion {
         id: String,
         version: String,
@@ -1528,6 +1538,9 @@ impl App {
             tag_draft: String::new(),
             links_to: Vec::new(),
             graph_edges: Vec::new(),
+            group_edges: Vec::new(),
+            group_links_to: Vec::new(),
+            group_backlinks: Vec::new(),
             graph_open: false,
             deleted_open: false,
             deleted: Vec::new(),
@@ -2003,6 +2016,12 @@ impl App {
                 Task::none()
             }
             Message::CompleteLink(id) => self.complete_link(&id, None),
+            Message::CompleteGroupLink(path) => self.complete_group_link(&path),
+            Message::StartGroupLink => self.start_group_link(),
+            Message::OpenGroup(key) => {
+                self.open_group(&key);
+                Task::none()
+            }
             Message::CompleteVersion { id, version } => {
                 self.complete_link(&id, Some(version.as_str()))
             }
@@ -4291,6 +4310,23 @@ impl App {
             block = block.push(text(empty).size(13).color(ink.muted));
         }
         let list = self.list_rows();
+        if let Some(from) = self
+            .tag
+            .as_ref()
+            .and_then(|tag| self.group_backlinks.iter().find(|(key, _)| key == tag))
+        {
+            let mut linked = column![text("LINKED FROM").size(11).color(ink.muted)].spacing(2);
+            for (id, title) in &from.1 {
+                linked = linked.push(
+                    button(text(title.clone()).size(13).width(Fill))
+                        .width(Fill)
+                        .padding([4, 8])
+                        .on_press(Message::Select(id.clone()))
+                        .style(list_row(false)),
+                );
+            }
+            block = block.push(linked);
+        }
         block
             .push(
                 vscroll(list)
@@ -8600,7 +8636,7 @@ impl App {
         let Some(data) = self.graph.clone() else {
             return space().into();
         };
-        let (dots, lines) = (data.nodes.len(), data.edges.len());
+        let (dots, lines) = (data.nodes.len(), data.edges.len() + data.group_edges.len());
         let summary = format!(
             "{dots} {} · {lines} {}",
             if dots == 1 { "note" } else { "notes" },
@@ -9108,6 +9144,9 @@ impl App {
     fn apply_side(&mut self, side: lane::SideDone) {
         self.links_to = side.links_to;
         self.graph_edges = side.edges;
+        self.group_edges = side.group_edges;
+        self.group_links_to = side.group_links_to;
+        self.group_backlinks = side.group_backlinks;
         self.cached_backlinks = side.backlinks;
         self.known_links = Some(Arc::new(side.known));
         markdown::set_known_links(self.known_links.clone());
@@ -9150,7 +9189,12 @@ impl App {
             &self.catalog
         };
         let aspect = self.graph_aspect();
-        self.graph = Some(Arc::new(build_graph(shown, &self.graph_edges, aspect)));
+        self.graph = Some(Arc::new(build_graph_linked(
+            shown,
+            &self.graph_edges,
+            &self.group_edges,
+            aspect,
+        )));
     }
 
     fn install_latest(&mut self) -> bool {
@@ -9433,7 +9477,85 @@ impl App {
         self.writing_frame(page)
     }
 
+    /// Every group a note is in, and every group that holds it, by path as written. A group once.
+    fn group_paths(&self) -> Vec<String> {
+        let mut seen: BTreeMap<String, String> = BTreeMap::new();
+        for note in &self.catalog {
+            for tag in &note.tags {
+                let parts = tag_path(tag);
+                for end in 1..=parts.len() {
+                    let path = parts.get(..end).unwrap_or(&[]);
+                    seen.entry(group_key(path))
+                        .or_insert_with(|| path.join("/"));
+                }
+            }
+        }
+        seen.into_values().collect()
+    }
+
+    /// Show one group in the notes list, from a link to it.
+    fn open_group(&mut self, key: &str) {
+        if !self
+            .group_paths()
+            .iter()
+            .any(|path| group_key(&tag_path(path)) == key)
+        {
+            self.say("No group with that name.");
+            return;
+        }
+        self.screen = Screen::Notes;
+        self.sheet = Sheet::None;
+        self.graph_open = false;
+        self.graph = None;
+        self.tag = Some(key.to_owned());
+        self.refresh_shown();
+    }
+
+    /// Finish the open `[[` as a link to a group.
+    fn complete_group_link(&mut self, path: &str) -> Task<Message> {
+        let text = self.body.text();
+        let caret = self.body.caret_byte();
+        let Some((start, _)) = markdown::open_wiki(&text, caret) else {
+            return Task::none();
+        };
+        let path = path.replace(['|', '[', ']', '#'], "");
+        let insert = format!("[[#{path}]]");
+        let mut next = String::new();
+        next.push_str(text.get(..start).unwrap_or(""));
+        next.push_str(&insert);
+        next.push_str(text.get(caret..).unwrap_or(""));
+        let at = start.saturating_add(insert.len());
+        self.revise(Burst::Break, |app| {
+            app.body.load(&next);
+            app.body.place_byte(at);
+            true
+        });
+        self.note_follow(false)
+    }
+
+    /// Put `[[#` at the caret, so the groups to link to are offered.
+    fn start_group_link(&mut self) -> Task<Message> {
+        self.screen = Screen::Notes;
+        self.sheet = Sheet::None;
+        let text = self.body.text();
+        let caret = self.body.caret_byte().min(text.len());
+        let mut next = String::new();
+        next.push_str(text.get(..caret).unwrap_or(""));
+        next.push_str("[[#");
+        next.push_str(text.get(caret..).unwrap_or(""));
+        self.revise(Burst::Break, |app| {
+            app.body.load(&next);
+            app.body.place_byte(caret.saturating_add(3));
+            true
+        });
+        self.note_follow(true)
+    }
+
     fn open_note_link(&mut self, name: &str, version: Option<&str>) {
+        if let Some(path) = name.strip_prefix('#') {
+            self.open_group(&group_key(&tag_path(path)));
+            return;
+        }
         let id = if markdown::is_note_id(name) {
             self.catalog
                 .iter()
@@ -9528,12 +9650,28 @@ impl App {
 
     fn link_menu(&self, query: &str) -> Element<'_, Message> {
         let ink = self.ink();
-        let needle = query.trim().to_lowercase();
+        let typed = query.trim().to_lowercase();
+        // `#` starts a link to a group, and then only groups are offered.
+        let groups_only = typed.starts_with('#');
+        let needle = typed.trim_start_matches('#').trim().to_owned();
+        let mut group_rows: Vec<String> = self
+            .group_paths()
+            .into_iter()
+            .filter(|path| needle.is_empty() || path.to_lowercase().contains(&needle))
+            .collect();
+        group_rows.sort_by_key(|path| {
+            (
+                !path.to_lowercase().starts_with(&needle),
+                path.to_lowercase(),
+            )
+        });
+        group_rows.truncate(6);
         let mut matches: Vec<&NoteSummary> = self
             .catalog
             .iter()
             .filter(|note| {
-                !note.title.is_empty()
+                !groups_only
+                    && !note.title.is_empty()
                     && (needle.is_empty() || note.title.to_lowercase().contains(&needle))
                     && self.selected.as_deref() != Some(note.id.as_str())
             })
@@ -9546,11 +9684,13 @@ impl App {
                 .cmp(&left_rank)
                 .then_with(|| left.title.cmp(&right.title))
         });
-        if matches.is_empty() {
+        if matches.is_empty() && group_rows.is_empty() {
             return container(
-                text("No note with that name yet. Close the link and it stays unresolved.")
-                    .size(12)
-                    .color(ink.muted),
+                text(
+                    "No note or group with that name yet. Close the link and it stays unresolved.",
+                )
+                .size(12)
+                .color(ink.muted),
             )
             .padding(10)
             .width(280)
@@ -9579,6 +9719,18 @@ impl App {
                 );
             }
             list = list.push(line);
+        }
+        if !group_rows.is_empty() {
+            list = list.push(text("GROUPS").size(11).color(ink.muted));
+        }
+        for path in group_rows {
+            list = list.push(
+                button(text(path.clone()).size(14).width(Fill))
+                    .width(Fill)
+                    .padding([4, 8])
+                    .on_press(Message::CompleteGroupLink(path))
+                    .style(list_row(false)),
+            );
         }
         container(list)
             .padding(6)
@@ -10822,9 +10974,12 @@ impl App {
     fn note_links(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let mut links = column![].spacing(10).width(Fill);
-        if self.cached_backlinks.is_empty() && self.links_to.is_empty() {
+        if self.cached_backlinks.is_empty()
+            && self.links_to.is_empty()
+            && self.group_links_to.is_empty()
+        {
             links = links.push(
-                text("Notes this one links to, and notes that link here, gather in this panel. Link with [[. Tags under the title make groups: Novel/Part 1 is a group inside Novel.")
+                text("Notes this one links to, and notes that link here, gather in this panel. Link with [[, and to a group with [[#. Tags under the title make groups: Novel/Part 1 is a group inside Novel.")
                     .size(13)
                     .color(ink.muted)
                     .line_height(1.4),
@@ -10833,9 +10988,30 @@ impl App {
         if !self.links_to.is_empty() {
             links = links.push(self.link_section("Links to", &self.links_to));
         }
+        if !self.group_links_to.is_empty() {
+            let mut list = column![
+                text("LINKS TO GROUPS")
+                    .size(11)
+                    .color(ink.muted)
+                    .width(Fill),
+            ]
+            .spacing(2)
+            .padding([0, 8]);
+            for (key, shown) in &self.group_links_to {
+                list = list.push(
+                    button(text(shown.clone()).size(14).width(Fill))
+                        .width(Fill)
+                        .padding([7, 10])
+                        .on_press(Message::OpenGroup(key.clone()))
+                        .style(list_row(false)),
+                );
+            }
+            links = links.push(list);
+        }
         if !self.cached_backlinks.is_empty() {
             links = links.push(self.link_section("Linked from", &self.cached_backlinks));
         }
+        links = links.push(ghost_label("Link to a group", Message::StartGroupLink));
         links.into()
     }
 
@@ -14781,6 +14957,8 @@ struct GraphNode {
 #[derive(Debug)]
 struct GraphGroup {
     name: String,
+    /// The lowercase path, as a group is named everywhere else: `legendarium/stories`.
+    key: String,
     /// 0 for a group of its own, 1 for a circle inside one, made by the second part of a tag, 2 for
     /// one inside that, and so on.
     depth: usize,
@@ -14796,6 +14974,8 @@ struct GraphData {
     nodes: Vec<GraphNode>,
     groups: Vec<GraphGroup>,
     edges: Vec<(usize, usize)>,
+    /// A note linked to a group: the dot and the circle, as indexes into `nodes` and `groups`.
+    group_edges: Vec<(usize, usize)>,
     /// The box that holds every circle: left, top, right, bottom.
     bounds: (f32, f32, f32, f32),
     /// The width over the height of the canvas the groups were packed for.
@@ -14811,7 +14991,19 @@ const GROUP_GAP: f32 = 60.0;
 /// in a last group of its own. Each group is laid out on its own, then the groups are moved
 /// apart, with the ones that link to each other kept nearest. All of it is fixed, so the same
 /// notes give the same picture.
+#[cfg(test)]
 fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32) -> GraphData {
+    build_graph_linked(catalog, links, &[], aspect)
+}
+
+/// The same, with the links from notes to groups: a note's id and a group's key. A link to a group
+/// that is not in the picture is not drawn, and a link keeps the two groups it joins near.
+fn build_graph_linked(
+    catalog: &[NoteSummary],
+    links: &[(String, String)],
+    group_links: &[(String, String)],
+    aspect: f32,
+) -> GraphData {
     let notes: Vec<&NoteSummary> = catalog
         .iter()
         .filter(|note| !is_foundation_note(note))
@@ -14842,10 +15034,11 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
         .collect();
 
     // Each group on its own: dots in a sunflower, then a few rounds to bring linked dots close.
-    let (local, radius, inner) = settle_all(&group_of, count, &trails, &edges);
+    let (local, radius, inner) = settle_all(&group_of, count, &keys, &trails, &edges);
 
     // The groups apart from each other, nearest where they link most.
-    let between = links_between(&edges, &group_of, count);
+    let mut between = links_between(&edges, &group_of, count);
+    join_linked_groups(&mut between, &notes, &group_of, &keys, group_links);
     let centers = place_groups(&radius, &between, GROUP_GAP, aspect);
 
     let mut groups: Vec<GraphGroup> = (0..count)
@@ -14853,6 +15046,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
             let (x, y) = centers.get(group).copied().unwrap_or((0.0, 0.0));
             GraphGroup {
                 depth: 0,
+                key: keys.get(group).cloned().unwrap_or_default(),
                 name: keys
                     .get(group)
                     .and_then(|key| names.get(key))
@@ -14869,6 +15063,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
         let (cx, cy) = centers.get(group).copied().unwrap_or((0.0, 0.0));
         groups.push(GraphGroup {
             name: circle.name,
+            key: circle.key,
             depth: circle.depth,
             shade: (group < keys.len()).then_some(group),
             x: cx + circle.x,
@@ -14897,13 +15092,59 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
         })
         .collect();
     let bounds = graph_bounds(&groups);
+    let group_edges = graph_group_edges(&notes, &groups, group_links);
     GraphData {
         nodes: dots,
         groups,
         edges,
+        group_edges,
         bounds,
         aspect,
     }
+}
+
+/// A link from a note to a group keeps the two groups near, the way a link between notes does.
+fn join_linked_groups(
+    between: &mut [Vec<u32>],
+    notes: &[&NoteSummary],
+    group_of: &[usize],
+    keys: &[String],
+    group_links: &[(String, String)],
+) {
+    for (id, key) in group_links {
+        let top = key.split('/').next().unwrap_or("");
+        let from = notes
+            .iter()
+            .position(|note| note.id == *id)
+            .and_then(|note| group_of.get(note).copied());
+        let to = keys.iter().position(|have| have == top);
+        if let (Some(a), Some(b)) = (from, to)
+            && a != b
+        {
+            if let Some(cell) = between.get_mut(a).and_then(|row| row.get_mut(b)) {
+                *cell += 1;
+            }
+            if let Some(cell) = between.get_mut(b).and_then(|row| row.get_mut(a)) {
+                *cell += 1;
+            }
+        }
+    }
+}
+
+/// Each link to a group that is in the picture: the dot, and the circle it goes to.
+fn graph_group_edges(
+    notes: &[&NoteSummary],
+    groups: &[GraphGroup],
+    group_links: &[(String, String)],
+) -> Vec<(usize, usize)> {
+    group_links
+        .iter()
+        .filter_map(|(id, key)| {
+            let dot = notes.iter().position(|note| note.id == *id)?;
+            let circle = groups.iter().position(|group| group.key == *key)?;
+            Some((dot, circle))
+        })
+        .collect()
 }
 
 /// The box that holds every circle: left, top, right, bottom.
@@ -14948,6 +15189,7 @@ type Settled = (Vec<(f32, f32)>, Vec<f32>, Vec<(usize, SubCircle)>);
 fn settle_all(
     group_of: &[usize],
     count: usize,
+    keys: &[String],
     trails: &[Trail],
     edges: &[(usize, usize)],
 ) -> Settled {
@@ -14959,7 +15201,8 @@ fn settle_all(
         let members: Vec<usize> = (0..total)
             .filter(|&index| group_of.get(index) == Some(&group))
             .collect();
-        let nested = settle_nested(&members, trails, 0, edges, total);
+        let top = keys.get(group).map_or("", String::as_str);
+        let nested = settle_nested(&members, trails, 0, top, edges, total);
         for (&index, &spot) in members.iter().zip(&nested.spots) {
             if let Some(held) = local.get_mut(index) {
                 *held = spot;
@@ -14985,6 +15228,7 @@ fn graph_top(note: &NoteSummary) -> Option<(String, String)> {
 /// it is inside, the group's own being none: the second part of a tag is 1, the third is 2.
 struct SubCircle {
     name: String,
+    key: String,
     depth: usize,
     x: f32,
     y: f32,
@@ -15047,6 +15291,7 @@ fn settle_nested(
     members: &[usize],
     trails: &[Trail],
     level: usize,
+    prefix: &str,
     edges: &[(usize, usize)],
     total: usize,
 ) -> Nested {
@@ -15088,7 +15333,14 @@ fn settle_nested(
             }
         }
         let laid = if shown.is_some() {
-            settle_nested(notes, trails, level + 1, edges, total)
+            settle_nested(
+                notes,
+                trails,
+                level + 1,
+                &format!("{prefix}/{}", shown.as_deref().unwrap_or("").to_lowercase()),
+                edges,
+                total,
+            )
         } else {
             settle_loose(notes, edges, DOT_ROOM * 0.4)
         };
@@ -15125,6 +15377,7 @@ fn settle_nested(
         if let Some(name) = shown {
             circles.push(SubCircle {
                 name: name.clone(),
+                key: format!("{prefix}/{}", name.to_lowercase()),
                 depth: level + 1,
                 x: cx,
                 y: cy,
@@ -15365,6 +15618,53 @@ impl GraphView {
         iced::Point::new(ox + x * scale, oy + y * scale)
     }
 
+    /// A note linked to a group: a line from the dot to the edge of the circle, dashed so it is
+    /// not mistaken for a link to a note. One to the group the dot is already in is not drawn.
+    fn draw_group_links(
+        &self,
+        frame: &mut canvas::Frame,
+        area: iced::Rectangle,
+        ink: &Ink,
+        mine: Option<usize>,
+        over: Option<usize>,
+    ) {
+        for &(from, to) in &self.data.group_edges {
+            let (Some(dot), Some(circle)) = (self.data.nodes.get(from), self.data.groups.get(to))
+            else {
+                continue;
+            };
+            let (dx, dy) = (dot.x - circle.x, dot.y - circle.y);
+            let far = dx.hypot(dy);
+            if far <= circle.r {
+                continue;
+            }
+            let edge = (
+                circle.x + dx / far * circle.r,
+                circle.y + dy / far * circle.r,
+            );
+            let touches = mine == Some(from) || over == Some(from);
+            let line = canvas::Path::line(
+                self.spot(dot.x, dot.y, area),
+                self.spot(edge.0, edge.1, area),
+            );
+            frame.stroke(
+                &line,
+                canvas::Stroke {
+                    line_dash: canvas::LineDash {
+                        segments: &[6.0, 4.0],
+                        offset: 0,
+                    },
+                    ..canvas::Stroke::default()
+                        .with_width(if touches { 2.0 } else { 1.2 })
+                        .with_color(Color {
+                            a: if touches { 0.95 } else { 0.5 },
+                            ..ink.text
+                        })
+                },
+            );
+        }
+    }
+
     /// The groups first: a wide soft circle, and the group's name at the top of it.
     fn draw_groups(
         &self,
@@ -15576,6 +15876,7 @@ impl canvas::Program<Message> for GraphView {
                     }),
             );
         }
+        self.draw_group_links(&mut frame, area, &ink, mine, state.over);
         // When the picture is drawn large, the dots and the words grow a little with it.
         let grow = scale.sqrt().clamp(1.0, 1.8);
         // Dots far enough apart to name each one are named, however many there are.
@@ -19213,6 +19514,112 @@ mod app_tests {
     }
 
     #[test]
+    fn a_note_can_link_to_a_group_at_any_depth_and_the_graph_and_panel_show_it() {
+        use super::lane::{NoteFile, OpenSnap, compute};
+        let _turn = one_at_a_time();
+        let file = |id: &str, body: &str| NoteFile {
+            id: id.to_owned(),
+            title: id.to_owned(),
+            body: body.to_owned(),
+        };
+        let files = [
+            file(
+                "story",
+                "about [[#Legendarium/Stories/Epic 1]] and [[#nowhere]]\n%%ambient-tags: short-stories%%",
+            ),
+            file(
+                "chapter",
+                "a chapter\n%%ambient-tags: legendarium/stories/epic 1/book 1%%",
+            ),
+        ];
+        let open = OpenSnap {
+            selected: Some("story".to_owned()),
+            title: "story".to_owned(),
+            stored: files[0].body.clone(),
+            unsaved: Vec::new(),
+        };
+        let done = compute(&files, &open);
+        assert_eq!(
+            done.group_edges,
+            [
+                ("story".to_owned(), "legendarium/stories/epic 1".to_owned()),
+                ("story".to_owned(), "nowhere".to_owned())
+            ],
+            "by key, whatever the case"
+        );
+        assert!(done.edges.is_empty(), "a group is not a note");
+        assert_eq!(done.group_links_to.len(), 2);
+        // Every group a note is in, and every group that holds it, can be linked to.
+        for key in [
+            "#legendarium",
+            "#legendarium/stories",
+            "#legendarium/stories/epic 1",
+            "#legendarium/stories/epic 1/book 1",
+            "#short-stories",
+        ] {
+            assert!(done.known.contains(key), "{key}");
+        }
+        assert!(!done.known.contains("#nowhere"));
+        assert_eq!(
+            done.group_backlinks
+                .iter()
+                .find(|(key, _)| key == "legendarium/stories/epic 1")
+                .map(|(_, from)| from.clone()),
+            Some(vec![("story".to_owned(), "story".to_owned())])
+        );
+        // The graph: a line from the story's dot to the circle of the group it links to, which is
+        // not the group the story is in, and a link to a group that is not there is left out.
+        let catalog = vec![
+            summary("story", &["short-stories"]),
+            summary("chapter", &["Legendarium/Stories/Epic 1/Book 1"]),
+        ];
+        let graph = super::build_graph_linked(&catalog, &[], &done.group_edges, 1.5);
+        assert_eq!(graph.group_edges.len(), 1);
+        let (dot, circle) = graph.group_edges[0];
+        assert_eq!(graph.nodes[dot].id, "story");
+        assert_eq!(graph.groups[circle].name, "Epic 1");
+        assert_eq!(graph.groups[circle].depth, 2);
+    }
+
+    #[test]
+    fn a_link_to_a_group_is_started_picked_and_followed() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("group-link");
+        app.catalog = vec![
+            summary("a", &["Legendarium/Stories"]),
+            summary("b", &["short-stories"]),
+        ];
+        let _ = app.update(Message::ShowNotes);
+        app.body.load("see ");
+        app.body.place_byte(4);
+        let _ = app.update(Message::StartGroupLink);
+        assert_eq!(app.body.text(), "see [[#");
+        assert!(super::markdown::open_wiki(&app.body.text(), app.body.caret_byte()).is_some());
+        assert_eq!(
+            app.group_paths(),
+            ["Legendarium", "Legendarium/Stories", "short-stories"]
+        );
+        drop(app.view());
+        let _ = app.update(Message::CompleteGroupLink("Legendarium/Stories".to_owned()));
+        assert_eq!(app.body.text(), "see [[#Legendarium/Stories]]");
+        // Following it shows the group, whatever the case it was written in.
+        app.tag = None;
+        app.open_note_link("#legendarium/STORIES", None);
+        assert_eq!(app.tag.as_deref(), Some("legendarium/stories"));
+        app.open_note_link("#nothing", None);
+        assert_eq!(
+            app.tag.as_deref(),
+            Some("legendarium/stories"),
+            "none to go to"
+        );
+        // The right-press menu in the writing offers it too.
+        let _ = app.update(Message::OpenContext(super::context::Target::Editor));
+        let items = app.context_items();
+        assert!(items.iter().any(|item| item.label == "Link to a group"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_open_note_lists_what_it_links_to_and_the_graph_has_every_link() {
         use super::lane::{NoteFile, OpenSnap, compute};
         let file = |id: &str, body: &str| NoteFile {
@@ -19307,6 +19714,7 @@ mod app_tests {
                 nodes: Vec::new(),
                 groups: Vec::new(),
                 edges: Vec::new(),
+                group_edges: Vec::new(),
                 bounds: graph.bounds,
                 aspect: graph.aspect,
             }),
