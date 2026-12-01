@@ -18067,6 +18067,24 @@ impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Anchored
             .draw(child, renderer, theme, style, layout, cursor, viewport);
     }
 
+    /// What an operation looks for, a field to focus or a scroll area, is in the anchor. Without
+    /// this the line being typed in was out of reach of `focus`, so it was never focused and
+    /// drew no caret until a key was pressed.
+    fn operate(
+        &mut self,
+        tree: &mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        let Some(child) = tree.children.first_mut() else {
+            return;
+        };
+        self.anchor
+            .as_widget_mut()
+            .operate(child, layout, renderer, operation);
+    }
+
     fn mouse_interaction(
         &self,
         tree: &iced::advanced::widget::Tree,

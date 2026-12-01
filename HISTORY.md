@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — the note's caret is drawn again
+
+The writing page showed no caret until a key was pressed. The line being typed in is inside `Anchored`, so the link suggestions can float under it, and `Anchored` did not pass an operation on to what it held. `focus("note-body")` never found the editor, so it was never focused, and a focused editor is the only one that draws a caret. `Anchored` now passes operations to its anchor. A headless test draws a frame with the editor focused and one without, and asks that they differ, on an empty line, in a word, and in an empty note. It is the one test that reads pixels back.
+
 ## 2026-12-01 — the Tasks tab has three modes, and the calendar is a timeline
 
 The left panel of the Tasks tab listed Today, Overdue, and No date beside the Day, the Calendar, and the Habits, which are pages. It made the pages look like filters. The tab now has three modes, List, Calendar, and Habits, chosen in a second row under Notes, Tasks, and Chat and not in the top bar, and each has its own left panel. The List keeps the filters, the groups, and the notes, and the search, hide-done, clear-done, and the Tasks note belong to it alone. The Calendar's left panel is a month of day numbers and nothing else, and its page opens on a week as a timeline of hours, with Day and Month beside it. The Habits' left panel is the habits, and the Day view is gone: a day is the Calendar on Day. A task or habit with a time is a block that starts when it is due, with a fixed length because nothing here has one, and those that overlap share the row. Pressing an hour chooses it as the time for the task typed above the timeline. Nothing is a new record, and a window too narrow for seven columns shows the week as a list.

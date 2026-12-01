@@ -4,8 +4,9 @@
 //! that is drawn from one that is not, or a button that is on screen from one off its edge. These
 //! lay out, draw, and click the whole window on the software renderer, at a size they choose.
 //!
-//! Text is measured with the fonts the program ships. Nothing is rasterized, so this checks
-//! where things are and what a press does, not how they look. Look at the window for that.
+//! Text is measured with the fonts the program ships. Almost nothing is rasterized, so this checks
+//! where things are and what a press does, not how they look. Look at the window for that. The
+//! one place a frame is read back is the caret, which is there or it is not.
 
 use std::borrow::Cow;
 
@@ -1327,5 +1328,69 @@ fn the_right_press_menu_opens_on_a_row_stays_in_the_window_and_runs_an_item() {
             .any(|message| matches!(message, Message::CloseOverlays)),
         "{sent:?}"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Pixels of a frame with the note's editor focused, or not, to see whether a caret is drawn.
+fn frame_pixels(
+    app: &App,
+    size: Size,
+    whole: Size<u32>,
+    focus: bool,
+    renderer: &mut iced::Renderer,
+) -> Vec<u8> {
+    use iced::advanced::renderer::Headless as _;
+    let theme = super::theme(app);
+    let mut ui = UserInterface::build(app.view(), size, Cache::new(), renderer);
+    if focus {
+        let mut op =
+            iced::advanced::widget::operation::focusable::focus(iced::widget::Id::new("note-body"));
+        ui.operate(renderer, &mut op);
+    }
+    ui.draw(
+        renderer,
+        &theme,
+        &renderer::Style {
+            text_color: Color::BLACK,
+        },
+        mouse::Cursor::Unavailable,
+    );
+    renderer.screenshot(whole, 1.0, Color::WHITE)
+}
+
+/// The writing page can be focused, and a focused page draws its caret. The line being typed in is
+/// inside a wrapper, and when the wrapper did not pass an operation to what is in it, `focus` never
+/// found the editor: it was never focused, and there was no caret until a key was pressed.
+#[test]
+fn the_caret_is_drawn_in_the_note_on_an_empty_line_a_word_and_an_empty_note() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-caret");
+    let mut screen = Headless::new();
+    let size = Size::new(1100.0, 760.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1100.0);
+    let _ = app.update(Message::NewNote);
+    for (label, text, line, column) in [
+        ("an empty line", "hello\n\nworld", 1_usize, 0_usize),
+        ("the end of a word", "hello world", 0, 11),
+        ("the middle of a word", "hello world", 0, 3),
+        ("an empty note", "", 0, 0),
+    ] {
+        app.body.load(text);
+        app.body.place(iced::widget::text_editor::Cursor {
+            position: iced::widget::text_editor::Position { line, column },
+            selection: None,
+        });
+        let off = frame_pixels(
+            &app,
+            size,
+            Size::new(1100, 760),
+            false,
+            &mut screen.renderer,
+        );
+        let on = frame_pixels(&app, size, Size::new(1100, 760), true, &mut screen.renderer);
+        let differ = off.iter().zip(&on).filter(|(a, b)| a != b).count();
+        assert!(differ > 0, "no caret is drawn on {label}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
