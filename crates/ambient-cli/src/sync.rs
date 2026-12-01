@@ -453,14 +453,6 @@ fn unsent_against(dir: &Path, pushed: &PushSet) -> Result<bool, CliError> {
             return Ok(true);
         }
     }
-    if let Some(identity) = &local.identity {
-        for wire in &notes {
-            let event = verify(wire).map_err(|_| CliError::message("notes log rejected"))?;
-            if !pushed.contains(&(identity.recovery_mailbox, event.id.0)) {
-                return Ok(true);
-            }
-        }
-    }
     for slot in load_slots(dir, &local.store_key)? {
         let members = chat_members(&slot.wires)?;
         if missing_push(&slot.card.mailbox, &slot.wires, &members, pushed)? {
@@ -1012,7 +1004,7 @@ pub(crate) fn sync_except(dir: &Path, url: &str, skip: Option<&str>) -> Result<S
     ))
 }
 
-/// Everything this device has not sent yet: its notes, the recovery copy, and each conversation
+/// Everything this device has not sent yet: its notes and each conversation
 /// that is part of this sync. Returns the put requests.
 fn queue_all(
     dir: &Path,
@@ -1031,7 +1023,6 @@ fn queue_all(
         pushed,
         &mut requests,
     )?;
-    queue_recovery(local, notes, pushed, &mut requests)?;
     for slot in slots.iter().filter(|slot| slot.active) {
         let members = chat_members(&slot.wires)?;
         queue_pushes(
@@ -2020,50 +2011,147 @@ fn exchange(url: &str, requests: &[String]) -> Result<Vec<String>, CliError> {
     Ok(replies)
 }
 
-fn queue_recovery(
-    local: &Local,
-    notes: &[Vec<u8>],
-    pushed: &mut PushSet,
-    requests: &mut Vec<String>,
-) -> Result<(), CliError> {
+/// The first bytes of a recovery file.
+const RECOVERY_MAGIC: &[u8] = b"AMBRECOV1\n";
+/// The most one sealed blob may be, as on a relay.
+const RECOVERY_BLOB_MAX: usize = 4_194_304;
+/// The largest recovery file that is read. A notebook's events are far below this.
+const RECOVERY_FILE_MAX: u64 = 1 << 30;
+
+/// Every event of the identity log and the Notes space, sealed to the identity seal key, with the
+/// recovery context as the blob's binding ([ADR-0007](../../../docs/adr/0007-recovery-is-a-file.md)).
+/// Only a folder that holds the root can make them.
+fn recovery_blobs(dir: &Path) -> Result<Vec<Vec<u8>>, CliError> {
+    let local = keys::open(dir)?;
     let Some(identity) = &local.identity else {
-        return Ok(());
+        return Err(CliError::message(
+            "only a notebook that holds the root can make a recovery file",
+        ));
     };
-    for wire in notes {
-        let Ok(event) = verify(wire) else {
-            continue;
-        };
-        let key = (identity.recovery_mailbox, event.id.0);
-        if !pushed.insert(key) {
+    let mut blobs = Vec::new();
+    for wire in read_wires(&local.notes_path, &local.store_key)? {
+        if verify(&wire).is_err() {
             continue;
         }
         let mut ikm = [0_u8; 32];
-        if getrandom::getrandom(&mut ikm).is_err() {
-            return Err(CliError::message("random source failed"));
+        getrandom::getrandom(&mut ikm).map_err(|_| CliError::message("random source failed"))?;
+        let sealed = seal_blob(&identity.seal_key, &identity.recovery_mailbox, &wire, &ikm);
+        ikm.fill(0);
+        let blob = sealed.map_err(|_| CliError::message("could not seal recovery"))?;
+        if blob.len() > RECOVERY_BLOB_MAX {
+            return Err(CliError::message(
+                "an event is too large for a recovery file",
+            ));
         }
-        if let Ok(blob) = seal_blob(&identity.seal_key, &identity.recovery_mailbox, wire, &ikm) {
-            ikm.fill(0);
-            requests.push(encode_request(&Request::Put {
-                mailbox: identity.recovery_mailbox,
-                blob,
-            }));
-        } else {
-            ikm.fill(0);
-            return Err(CliError::message("could not seal recovery"));
+        blobs.push(blob);
+    }
+    Ok(blobs)
+}
+
+/// Write a recovery file to `dest`, whole or not at all. Returns how many events it holds.
+pub(crate) fn write_recovery_file(dir: &Path, dest: &Path) -> Result<usize, CliError> {
+    let blobs = recovery_blobs(dir)?;
+    if blobs.is_empty() {
+        return Err(CliError::message("there is nothing to keep yet"));
+    }
+    let mut bytes = RECOVERY_MAGIC.to_vec();
+    for blob in &blobs {
+        let length =
+            u32::try_from(blob.len()).map_err(|_| CliError::message("recovery blob too large"))?;
+        bytes.extend_from_slice(&length.to_be_bytes());
+        bytes.extend_from_slice(blob);
+    }
+    let mut part = dest.as_os_str().to_owned();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    {
+        use std::io::Write;
+        let mut file = fs::File::create(&part)
+            .map_err(|_| CliError::message("could not write the recovery file"))?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| CliError::message("could not write the recovery file"))?;
+    }
+    fs::rename(&part, dest).map_err(|_| {
+        let _ = fs::remove_file(&part);
+        CliError::message("could not finish the recovery file")
+    })?;
+    Ok(blobs.len())
+}
+
+/// The blobs in a recovery file. It stops at the first record that cannot be right: a length of
+/// nothing, more than a blob may be, or more than is left. A length is checked against what is
+/// left of the file before anything is taken from it.
+fn recovery_records(bytes: &[u8]) -> Result<Vec<&[u8]>, CliError> {
+    let Some(mut rest) = bytes.strip_prefix(RECOVERY_MAGIC) else {
+        return Err(CliError::message("that is not a recovery file"));
+    };
+    let mut records = Vec::new();
+    while let Some((head, tail)) = rest.split_first_chunk::<4>() {
+        let length = usize::try_from(u32::from_be_bytes(*head)).unwrap_or(usize::MAX);
+        if length == 0 || length > RECOVERY_BLOB_MAX || length > tail.len() {
+            break;
+        }
+        let (blob, after) = tail.split_at(length);
+        records.push(blob);
+        rest = after;
+    }
+    Ok(records)
+}
+
+/// Copy a folder of files as they are. A link is not followed.
+fn copy_plain_dir(from: &Path, to: &Path) -> Result<(), CliError> {
+    let cut = || CliError::message("could not copy the files");
+    fs::create_dir_all(to).map_err(|_| cut())?;
+    for entry in fs::read_dir(from).map_err(|_| cut())? {
+        let entry = entry.map_err(|_| cut())?;
+        let kind = entry.file_type().map_err(|_| cut())?;
+        let target = to.join(entry.file_name());
+        if kind.is_dir() {
+            copy_plain_dir(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            fs::copy(entry.path(), &target).map_err(|_| cut())?;
         }
     }
     Ok(())
 }
 
-/// Restore from recovery phrase. New device is added after the log is fetched.
-pub(crate) fn restore(dir: &Path, phrase: &str, url: &str) -> Result<(), CliError> {
+/// Restore a new folder from the recovery phrase and a recovery file. `source` is the file, or a
+/// folder that holds one called `recovery`, such as a backup. Nothing is made until the file has
+/// been read and at least one blob in it has opened. The restored folder gets a new device key,
+/// never the old ones, and the owner revokes what they no longer have.
+pub(crate) fn restore(dir: &Path, phrase: &str, source: &Path) -> Result<(), CliError> {
     if dir.join("key").exists() {
         return Err(CliError::message("folder already has a key"));
     }
-    fs::create_dir_all(dir).map_err(|_| CliError::message("could not create directory"))?;
+    let file = if source.is_dir() {
+        source.join("recovery")
+    } else {
+        source.to_path_buf()
+    };
+    let size = fs::metadata(&file)
+        .map_err(|_| CliError::message("no recovery file there"))?
+        .len();
+    if size > RECOVERY_FILE_MAX {
+        return Err(CliError::message("that recovery file is too large"));
+    }
+    let bytes =
+        fs::read(&file).map_err(|_| CliError::message("could not read the recovery file"))?;
     let root = crate::keys::root_from_phrase(phrase)?;
     let identity =
         ambient_identity::derive(&root).map_err(|_| CliError::message("derivation failed"))?;
+    let mut notes = Vec::new();
+    for blob in recovery_records(&bytes)? {
+        if let Ok(plain) = open_blob(identity.seal_secret(), &identity.recovery_mailbox, blob) {
+            notes.push(plain);
+        }
+    }
+    if notes.is_empty() {
+        return Err(CliError::message(
+            "no recovery found: the phrase may not be the one this file was made with",
+        ));
+    }
+    fs::create_dir_all(dir).map_err(|_| CliError::message("could not create directory"))?;
     let sign = random32()?;
     let enc = random32()?;
     let mailbox = random32()?;
@@ -2073,31 +2161,165 @@ pub(crate) fn restore(dir: &Path, phrase: &str, url: &str) -> Result<(), CliErro
     let key_bytes = crate::keys::v1_bytes_for_restore(&root, &sign, &enc, &mailbox, label)?;
     crate::keys::write_secret_pub(&dir.join("key"), &key_bytes)?;
     let local = keys::open(dir)?;
-    let requests = vec![encode_request(&Request::Get {
-        mailbox: identity.recovery_mailbox,
-        since: 0,
-        limit: 500,
-    })];
-    let replies = exchange(url, &requests)?;
-    let Some(reply) = replies.first() else {
-        return Err(CliError::message("relay reply missing"));
-    };
-    let blobs = blobs_from(reply)?;
-    let mut notes = Vec::new();
-    for item in blobs {
-        if let Ok(plain) = open_blob(
-            identity.seal_secret(),
-            &identity.recovery_mailbox,
-            &item.blob,
-        ) {
-            notes.push(plain);
-        }
-    }
-    if notes.is_empty() {
-        return Err(CliError::message("no recovery found"));
-    }
     write_log(&local.notes_path, &local.store_key, &notes)
         .map_err(|_| CliError::message("could not write notes file"))?;
     Notebook::open(dir)?.enroll_self()?;
+    // The pictures and files in notes are in a full copy, beside the recovery file.
+    if source.is_dir() && source.join("note-files").is_dir() {
+        copy_plain_dir(&source.join("note-files"), &dir.join("note-files"))?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::{RECOVERY_MAGIC, exchange, recovery_records, restore, sync, write_recovery_file};
+    use crate::keys;
+    use crate::session::Notebook;
+    use ambient_transport::{Request, encode_request};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("ambient-recovery-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
+
+    fn owner(root: &std::path::Path) -> (PathBuf, String) {
+        let dir = root.join("owner");
+        Notebook::create(&dir).expect("create");
+        Notebook::open(&dir)
+            .expect("open")
+            .add("Market", "buy milk and eggs")
+            .expect("add");
+        let phrase = crate::recovery_phrase(&dir).expect("phrase");
+        (dir, phrase)
+    }
+
+    #[test]
+    fn a_recovery_file_restores_the_notes_into_a_folder_with_a_new_device() {
+        let root = temp("restore");
+        let (dir, phrase) = owner(&root);
+        let backup = root.join("backup");
+        std::fs::create_dir_all(&backup).expect("dir");
+        let held = write_recovery_file(&dir, &backup.join("recovery")).expect("write");
+        assert!(held >= 2, "the identity log and the note: {held}");
+        // It is ciphertext. Neither the title nor the words are in it, as plain bytes.
+        let bytes = std::fs::read(backup.join("recovery")).expect("read");
+        assert!(bytes.starts_with(RECOVERY_MAGIC));
+        for word in ["Market", "buy milk", "eggs"] {
+            assert!(
+                !bytes
+                    .windows(word.len())
+                    .any(|window| window == word.as_bytes()),
+                "{word} is in the file"
+            );
+        }
+        // A folder holding it restores, and so does the file itself.
+        let restored = root.join("restored");
+        restore(&restored, &phrase, &backup).expect("restore from the folder");
+        let book = Notebook::open(&restored).expect("open");
+        assert!(book.holds_root());
+        assert!(
+            book.list()
+                .expect("list")
+                .iter()
+                .any(|note| note.title == "Market")
+        );
+        let devices = book.devices().expect("devices");
+        assert!(
+            devices
+                .iter()
+                .any(|device| device.current && !device.revoked)
+        );
+        // The device key is a new one, not the old one.
+        let old = keys::open(&dir).expect("old");
+        let new = keys::open(&restored).expect("new");
+        assert_ne!(old.device.mailbox, new.device.mailbox);
+        let again = root.join("again");
+        restore(&again, &phrase, &backup.join("recovery")).expect("restore from the file");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_wrong_phrase_or_a_bad_file_makes_nothing_and_does_not_panic() {
+        let root = temp("bad");
+        let (dir, phrase) = owner(&root);
+        let file = root.join("recovery");
+        write_recovery_file(&dir, &file).expect("write");
+        // Another notebook's phrase does not open it, and no folder is made.
+        let other = root.join("other");
+        Notebook::create(&other).expect("create");
+        let wrong = crate::recovery_phrase(&other).expect("phrase");
+        let target = root.join("target");
+        let err = restore(&target, &wrong, &file).expect_err("wrong phrase");
+        assert!(err.to_string().contains("no recovery found"), "{err}");
+        assert!(!target.exists(), "nothing was made");
+        // A file that is not one, an empty one, and one cut short at every length.
+        let junk = root.join("junk");
+        std::fs::write(&junk, b"hello").expect("write");
+        assert!(restore(&target, &phrase, &junk).is_err());
+        std::fs::write(&junk, RECOVERY_MAGIC).expect("write");
+        assert!(restore(&target, &phrase, &junk).is_err());
+        let whole = std::fs::read(&file).expect("read");
+        for cut in (0..whole.len()).step_by(37) {
+            let _ = recovery_records(&whole[..cut]);
+        }
+        // A length that claims more than is in the file, and a length of nothing, stop the read.
+        let mut lies = RECOVERY_MAGIC.to_vec();
+        lies.extend_from_slice(&u32::MAX.to_be_bytes());
+        lies.extend_from_slice(b"short");
+        assert!(recovery_records(&lies).expect("records").is_empty());
+        let mut nothing = RECOVERY_MAGIC.to_vec();
+        nothing.extend_from_slice(&0_u32.to_be_bytes());
+        assert!(recovery_records(&nothing).expect("records").is_empty());
+        // A folder that already has a key is not written over.
+        assert!(restore(&dir, &phrase, &file).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_notebook_that_does_not_hold_the_root_cannot_make_a_recovery_file() {
+        let root = temp("paired");
+        let (dir, _phrase) = owner(&root);
+        let device = root.join("device");
+        let offer = crate::device_offer(&device, "other").expect("offer");
+        Notebook::open(&dir)
+            .expect("open")
+            .pair_device(&offer, "other")
+            .expect("pair");
+        let err = write_recovery_file(&device, &root.join("recovery")).expect_err("no root");
+        assert!(err.to_string().contains("holds the root"), "{err}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn syncing_with_a_relay_puts_nothing_at_the_recovery_context() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            let _ = ambient_relay::serve_listener(&listener);
+        });
+        let url = format!("ws://127.0.0.1:{port}");
+        let root = temp("relay");
+        let (dir, _phrase) = owner(&root);
+        sync(&dir, &url).expect("sync");
+        let local = keys::open(&dir).expect("open");
+        let identity = local.identity.as_ref().expect("the root");
+        let asked = encode_request(&Request::Get {
+            mailbox: identity.recovery_mailbox,
+            since: 0,
+            limit: 500,
+        });
+        let replies = exchange(&url, &[asked]).expect("ask");
+        let reply = replies.first().expect("a reply");
+        assert!(
+            super::blobs_from(reply).expect("blobs").is_empty(),
+            "the relay was given a recovery blob"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

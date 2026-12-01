@@ -23,9 +23,9 @@ That 32-byte output is the Ed25519 seed. The identity public key is the matching
 Two further values use the same salt and input, with different info strings:
 
 - `identity-seal`, 32 bytes, an X25519 private key. Clients seal a recovery copy of the identity log and the Notes space to its public key.
-- `recovery-mailbox`, 32 bytes, the mailbox id where those recovery blobs are put.
+- `recovery-mailbox`, 32 bytes. Since [ADR-0007](../adr/0007-recovery-is-a-file.md) this is the **recovery context**, the value a recovery blob is bound to when it is sealed, as the mailbox id was before. The info string and the vector are unchanged. It MUST NOT be used as a mailbox id or sent to a relay.
 
-Device keys and per-contact keys are generated on the device, not derived from the root. A mnemonic recreates the identity key, the seal key, and the recovery mailbox. It does not recreate device keys. Those are re-paired.
+Device keys and per-contact keys are generated on the device, not derived from the root. A mnemonic recreates the identity key, the seal key, and the recovery context. It does not recreate device keys. Those are re-paired.
 
 Vector `conformance/vectors/identity/0001-genesis.json` pins all three derivations for root seed `00 01 .. 1f`. `ambient-identity` reproduces it.
 
@@ -37,9 +37,25 @@ Every device that holds the root also holds the ability to bless another device.
 
 ## Recovery copy
 
-Clients that hold the root MUST seal the identity log and the accepted Notes-space events to the identity seal key and put those blobs in the recovery mailbox, using the same HPKE construction as any other inbox. Conversation history SHOULD be included.
+Clients that hold the root MUST be able to seal the identity log and the accepted Notes-space events to the identity seal key, with the recovery context as the blob's mailbox binding, using the same HPKE construction as any other blob ([spec 03](03-spaces.md)). A client MUST NOT put a recovery blob in a mailbox on a relay. A recovery copy lives in a **recovery file** that the owner keeps, and that a backup carries ([ADR-0007](../adr/0007-recovery-is-a-file.md)). Conversation history MAY be included and is not yet.
 
-A new install from the mnemonic derives the seal key and the mailbox id, fetches the blobs, and projects them. It appends `id.device-add` for the new device, signed by the identity key, and `space.member-add` for that same device, also signed by the identity key. The Notes projection applies that one `space.member-add` even though the identity key is not a device member. Its `prev` is the identity-log head, which is not a Notes event. No other space event from the identity key is treated as an owner. The owner can then revoke device keys they no longer have.
+### Recovery file
+
+```
+recovery-file = magic, *record
+magic         = "AMBRECOV1\n"            ; ten bytes
+record        = length, blob
+length        = 4 bytes, big endian       ; the length of blob, 1 to 4194304
+blob          = a sealed blob, as spec 03 defines, of one signed wire event
+```
+
+A reader MUST stop at the first record whose length is zero, larger than 4194304, or longer than what is left of the file, and MUST NOT allocate from a length before checking it against the file's size. A reader opens each blob with the identity seal secret and the recovery context. A blob that does not open is skipped. A file with no blob that opens is "no recovery found".
+
+### Restore
+
+A new install from the mnemonic derives the seal key and the recovery context, reads the recovery file, opens the blobs, and projects them. It MUST generate a **new device key** and MUST NOT reuse a device key from any earlier install: two live copies of one device key would fork that device's chain in every Space it writes in. It appends `id.device-add` for the new device, signed by the identity key, and `space.member-add` for that same device, also signed by the identity key. The Notes projection applies that one `space.member-add` even though the identity key is not a device member. Its `prev` is the identity-log head, which is not a Notes event. No other space event from the identity key is treated as an owner. The owner can then revoke device keys they no longer have.
+
+The mnemonic alone restores nothing. The mnemonic and a recovery file restore the identity and the notes. A recovery file alone cannot be opened.
 
 ## Genesis
 

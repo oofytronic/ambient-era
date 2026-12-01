@@ -184,14 +184,18 @@ fn restored_folder_writes_back() -> Result<(), String> {
     let root = std::env::temp_dir().join(format!("ambient-restore-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let owner = root.join("owner");
+    let backup = root.join("backup");
     let restored = root.join("restored");
     let owner_s = owner.to_string_lossy().to_string();
     let restored_s = restored.to_string_lossy().to_string();
     run_ok(&["init", &owner_s], "")?;
     run_ok(&["add", &owner_s, "Market"], "buy milk")?;
     run_ok(&["sync", &owner_s, &url], "")?;
+    std::fs::create_dir_all(&backup).map_err(|err| err.to_string())?;
+    let file = backup.join("recovery");
+    run_ok(&["recovery-file", &owner_s, &file.to_string_lossy()], "")?;
     let phrase = ambient_cli::recovery_phrase(&owner).map_err(|err| err.to_string())?;
-    ambient_cli::restore_folder(&restored, &phrase, &url).map_err(|err| err.to_string())?;
+    ambient_cli::restore_folder(&restored, &phrase, &backup).map_err(|err| err.to_string())?;
     let book = ambient_cli::Notebook::open(&restored).map_err(|err| err.to_string())?;
     if !book.holds_root() {
         return Err("restored folder must hold the root".to_owned());

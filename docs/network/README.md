@@ -18,7 +18,7 @@ Advanced settings are the only place an address appears: use only this relay, ad
 
 A small introduction list, run by the owner at first, is a convenience. It is not an authority. The honest claim is:
 
-- The operator cannot read the blobs, and is not given a user id to link them.
+- The operator cannot read the blobs, and is not given a user id to link them. A relay holds no recovery copy and no id that is the same for one person over time ([ADR-0007](../adr/0007-recovery-is-a-file.md)).
 - The notebook does not live on the relay. A relay that dies is replaced by another, and the device sends again from its own log.
 - There is no account to be removed from. Losing the introduction list does not delete notes.
 - The product is not anonymous. Hiding the IP is a later mode, not this one.

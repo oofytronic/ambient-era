@@ -7,7 +7,7 @@ The relay stores and forwards opaque blobs. It does not parse events, membership
 
 ## Mailboxes
 
-A mailbox id is 32 bytes from a CSPRNG. Clients MUST NOT derive it from a name, a key, or an identity. Possession of the id is the only write and read capability. There is no account, session, or device authentication.
+A mailbox id is 32 bytes from a CSPRNG. Clients MUST NOT derive it from a name, a key, or an identity. Possession of the id is the only write and read capability. No mailbox id has an exception to this rule. In particular the recovery copy is not put in a mailbox ([ADR-0007](../adr/0007-recovery-is-a-file.md)). There is no account, session, or device authentication.
 
 Clients learn mailbox ids from pairing offers and from sealed membership events ([02-identity-log.md](02-identity-log.md), [03-spaces.md](03-spaces.md)). Rotating an inbox is those events, not a relay operation.
 

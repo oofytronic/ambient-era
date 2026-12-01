@@ -438,11 +438,27 @@ pub fn recovery_phrase(dir: &Path) -> Result<String, CliError> {
     keys::recovery_phrase(&root)
 }
 
-/// Restore a new folder from a recovery phrase by fetching the sealed log.
+/// Restore a new folder from the recovery phrase and a recovery file.
+///
+/// `source` is a recovery file, or a folder that holds one called `recovery`, such as a backup.
+/// The new folder gets a new device key. Nothing is made if the file does not open with this
+/// phrase.
 ///
 /// # Errors
 ///
-/// Returns [`CliError`] when the phrase is bad or the relay has no recovery.
-pub fn restore_folder(dir: &Path, phrase: &str, url: &str) -> Result<(), CliError> {
-    sync::restore(dir, phrase, url)
+/// Returns [`CliError`] when the phrase is bad, there is no recovery file, or none of it opens.
+pub fn restore_folder(dir: &Path, phrase: &str, source: &Path) -> Result<(), CliError> {
+    sync::restore(dir, phrase, source)
+}
+
+/// Write a recovery file for the notebook in `dir` to `dest`, whole or not at all, and say how
+/// many events it holds. The events are sealed to a key made from the recovery phrase, so the file
+/// is unreadable without the phrase. Only a notebook that holds the root can make one.
+///
+/// # Errors
+///
+/// Returns [`CliError`] when the notebook does not hold the root, has nothing yet, or the file
+/// cannot be written.
+pub fn write_recovery_file(dir: &Path, dest: &Path) -> Result<usize, CliError> {
+    sync::write_recovery_file(dir, dest)
 }

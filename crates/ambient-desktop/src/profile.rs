@@ -262,7 +262,7 @@ pub(super) fn load_profile(dir: &Path) -> Profile {
 pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "could not write settings".to_owned())?;
     let text = format!(
-        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_problem={}\nmotion={}\naccent={}\n{}",
+        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_sealed={}\nbackup_problem={}\nmotion={}\naccent={}\n{}",
         one_line(&profile.device),
         one_line(&profile.name),
         one_line(&profile.line),
@@ -280,6 +280,11 @@ pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String>
         },
         profile.backup_plan.every.as_str(),
         profile.backup_plan.keep,
+        if profile.backup_plan.sealed {
+            "yes"
+        } else {
+            "no"
+        },
         one_line(&profile.backup_problem),
         profile.motion.as_str(),
         profile.accent.key(),
@@ -824,11 +829,16 @@ fn left_out(at_top: bool, name: &str) -> bool {
 /// there is touched. A symbolic link is not followed. The key file and the notes log are compared
 /// with the originals, byte for byte, before the copy is called done.
 ///
-/// The copy holds the key file. Whoever has it can read the notes unless the key file is wrapped.
+/// A full copy holds the key file, and whoever has it can read the notes unless the key file is
+/// wrapped. It also holds a recovery file when this notebook holds the root. A sealed copy holds
+/// only the recovery file: the identity and the notes, sealed to a key made from the recovery
+/// phrase, so it is unreadable without the phrase and safe in a folder that syncs to a cloud. It
+/// has no attachments, since those are stored as they were added.
 pub(super) fn backup_folder(
     src: &Path,
     dest_root: &Path,
     name: &str,
+    sealed: bool,
 ) -> Result<BackupReport, String> {
     if !src.is_dir() {
         return Err("This notebook has no folder to copy.".to_owned());
@@ -867,8 +877,27 @@ pub(super) fn backup_folder(
     make_private_dir(&partial)?;
     let mut files = 0_usize;
     let mut bytes = 0_u64;
-    let made = copy_tree(&from, &partial, true, &mut files, &mut bytes);
-    let checked = made.and_then(|()| check_essentials(&from, &partial));
+    let made = if sealed {
+        sealed_copy(&from, &partial, &mut files, &mut bytes)
+    } else {
+        copy_tree(&from, &partial, true, &mut files, &mut bytes).inspect(|()| {
+            // A full copy carries a recovery file too, when this notebook holds the root. A
+            // notebook that does not (a paired device) simply has none.
+            if ambient_cli::write_recovery_file(&from, &partial.join("recovery")).is_ok() {
+                files = files.saturating_add(1);
+                bytes = bytes.saturating_add(
+                    fs::metadata(partial.join("recovery")).map_or(0, |meta| meta.len()),
+                );
+            }
+        })
+    };
+    let checked = made.and_then(|()| {
+        if sealed {
+            Ok(())
+        } else {
+            check_essentials(&from, &partial)
+        }
+    });
     if let Err(err) = checked {
         let _ = fs::remove_dir_all(&partial);
         return Err(err);
@@ -884,6 +913,26 @@ pub(super) fn backup_folder(
         removed: 0,
         clear_failed: None,
     })
+}
+
+/// A sealed copy: the recovery file and a note saying what it is. Nothing else, so there is no key
+/// file and no readable bytes in it.
+fn sealed_copy(from: &Path, to: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), String> {
+    let held = ambient_cli::write_recovery_file(from, &to.join("recovery")).map_err(|err| {
+        if err.to_string().contains("holds the root") {
+            "A sealed copy can only be made by the window that holds the root. Use a full copy here."
+                .to_owned()
+        } else {
+            "Could not make the recovery file.".to_owned()
+        }
+    })?;
+    let note = format!(
+        "This is a sealed copy of an Aerodash notebook: {held} events, locked with the recovery phrase.\n\nIt cannot be read without the 24 words. To restore it, open Settings, then Recovery, on any computer, type the 24 words, and choose this folder.\n\nIt holds no pictures or files that were added to notes, and no chats. A full copy holds those.\n"
+    );
+    fs::write(to.join("README.txt"), note).map_err(|_| "Could not make the copy.".to_owned())?;
+    *files = files.saturating_add(2);
+    *bytes = bytes.saturating_add(fs::metadata(to.join("recovery")).map_or(0, |meta| meta.len()));
+    Ok(())
 }
 
 /// The real path of a place that may not exist yet: the nearest part that does exist, resolved,
@@ -1015,6 +1064,8 @@ fn parse_profile(text: &str) -> Profile {
             profile.backup_plan.auto = value.trim() == "yes";
         } else if let Some(value) = line.strip_prefix("backup_every=") {
             profile.backup_plan.every = crate::backups::Every::parse(value.trim());
+        } else if let Some(value) = line.strip_prefix("backup_sealed=") {
+            profile.backup_plan.sealed = value.trim() == "yes";
         } else if let Some(value) = line.strip_prefix("backup_keep=") {
             profile.backup_plan.keep =
                 crate::backups::clamp_keep(value.trim().parse().unwrap_or(5));
@@ -1095,6 +1146,7 @@ mod tests {
             auto: true,
             every: Every::Daily,
             keep: 10,
+            sealed: false,
         };
         let profile = Profile {
             backup_plan: chosen,
@@ -1319,7 +1371,7 @@ mod tests {
         let root = scratch("backup-copy");
         let src = folder_with_notes(&root);
         let dest = root.join("usb");
-        let report = backup_folder(&src, &dest, "aerodash-2026-11-20-1200").expect("backup");
+        let report = backup_folder(&src, &dest, "aerodash-2026-11-20-1200", false).expect("backup");
         assert!(
             report
                 .path
@@ -1374,7 +1426,7 @@ mod tests {
         let src = root.join("notebook");
         let book = ambient_cli::Notebook::create(&src).expect("create");
         let id = book.add("Plan", "buy oats").expect("add");
-        let report = backup_folder(&src, &root.join("usb"), "copy").expect("backup");
+        let report = backup_folder(&src, &root.join("usb"), "copy", false).expect("backup");
         let copy = ambient_cli::Notebook::open(&report.path).expect("open the copy");
         let shown = copy.show(&id).expect("the note is in the copy");
         assert_eq!(shown.heads[0].body, "buy oats");
@@ -1386,7 +1438,7 @@ mod tests {
         let root = scratch("backup-refuse");
         let src = folder_with_notes(&root);
         let inside = src.join("backups");
-        let refused = backup_folder(&src, &inside, "copy").expect_err("inside the notebook");
+        let refused = backup_folder(&src, &inside, "copy", false).expect_err("inside the notebook");
         assert!(refused.contains("outside"), "{refused}");
         assert!(
             !src.join("backups").exists(),
@@ -1394,10 +1446,10 @@ mod tests {
         );
         // The same when the place is deeper than one level and none of it exists yet.
         let deep = src.join("a").join("b");
-        assert!(backup_folder(&src, &deep, "copy").is_err());
+        assert!(backup_folder(&src, &deep, "copy", false).is_err());
         assert!(!src.join("a").exists());
-        assert!(backup_folder(&src, std::path::Path::new(""), "copy").is_err());
-        assert!(backup_folder(&root.join("missing"), &root.join("usb"), "copy").is_err());
+        assert!(backup_folder(&src, std::path::Path::new(""), "copy", false).is_err());
+        assert!(backup_folder(&root.join("missing"), &root.join("usb"), "copy", false).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1406,10 +1458,10 @@ mod tests {
         let root = scratch("backup-twice");
         let src = folder_with_notes(&root);
         let dest = root.join("usb");
-        let first = backup_folder(&src, &dest, "same").expect("first");
+        let first = backup_folder(&src, &dest, "same", false).expect("first");
         put(&first.path, "marker", b"keep me");
-        let second = backup_folder(&src, &dest, "same").expect("second");
-        let third = backup_folder(&src, &dest, "same").expect("third");
+        let second = backup_folder(&src, &dest, "same", false).expect("second");
+        let third = backup_folder(&src, &dest, "same", false).expect("third");
         assert_ne!(first.path, second.path);
         assert_ne!(second.path, third.path);
         assert!(second.path.ends_with("same-2") && third.path.ends_with("same-3"));
@@ -1428,7 +1480,7 @@ mod tests {
         let src = folder_with_notes(&root);
         put(&root, "outside-secret", b"not part of the notebook");
         std::os::unix::fs::symlink(root.join("outside-secret"), src.join("link")).expect("link");
-        let report = backup_folder(&src, &root.join("usb"), "copy").expect("backup");
+        let report = backup_folder(&src, &root.join("usb"), "copy", false).expect("backup");
         assert!(!report.path.join("link").exists(), "a link was followed");
         let mode = std::fs::metadata(&report.path)
             .expect("meta")
@@ -1454,5 +1506,62 @@ mod tests {
         assert!(!left_out(true, "notes"));
         assert!(!left_out(true, "key"));
         assert!(!left_out(true, "dictionary"));
+    }
+
+    #[test]
+    fn a_sealed_copy_holds_only_a_recovery_file_and_restores_with_the_phrase() {
+        use ambient_cli::Notebook;
+        let root = std::env::temp_dir().join(format!("ambient-sealed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let notebook = root.join("notebook");
+        Notebook::create(&notebook).expect("create");
+        Notebook::open(&notebook)
+            .expect("open")
+            .add("Market", "buy milk")
+            .expect("add");
+        // A sealed copy is two files, and neither is the key file or the notes log.
+        let sealed = backup_folder(&notebook, &root.join("cloud"), "sealed", true).expect("sealed");
+        let mut names: Vec<String> = std::fs::read_dir(&sealed.path)
+            .expect("read")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names, ["README.txt", "recovery"]);
+        let recovery = std::fs::read(sealed.path.join("recovery")).expect("read");
+        assert!(!recovery.windows(6).any(|window| window == b"Market"));
+        // A full copy has the key file, the notes, and a recovery file too.
+        let full = backup_folder(&notebook, &root.join("usb"), "full", false).expect("full");
+        for name in ["key", "notes", "recovery"] {
+            assert!(full.path.join(name).exists(), "{name}");
+        }
+        // The phrase and the sealed copy restore it, with a new device.
+        let phrase = ambient_cli::recovery_phrase(&notebook).expect("phrase");
+        let restored = root.join("restored");
+        ambient_cli::restore_folder(&restored, &phrase, &sealed.path).expect("restore");
+        let book = Notebook::open(&restored).expect("open");
+        assert!(
+            book.list()
+                .expect("list")
+                .iter()
+                .any(|note| note.title == "Market")
+        );
+        // A paired device does not hold the root, so it cannot make a sealed copy and its full
+        // copy simply has no recovery file.
+        let device = root.join("device");
+        let offer = ambient_cli::device_offer(&device, "other").expect("offer");
+        Notebook::open(&notebook)
+            .expect("open")
+            .pair_device(&offer, "other")
+            .expect("pair");
+        assert!(backup_folder(&device, &root.join("cloud"), "refused", true).is_err());
+        let plain = backup_folder(&device, &root.join("usb"), "device", false).expect("full");
+        assert!(!plain.path.join("recovery").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

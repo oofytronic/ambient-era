@@ -71,16 +71,18 @@ Then, and only then, the second computer:
 |:--|:--|:--|
 | 6 | Relay and a second device | The window pairs a second folder and a note shows up there. The relay starts with the window and syncs on its own. It stores opaque blobs and binds `127.0.0.1` in the clear, which spec 04 says is not a public deployment. Two folders on one computer, not two machines. The code is in. It has not been used on a second machine. |
 | 7 | 1:1 | The window opens a conversation, and can open another. Each one has its own contact key. Text is sealed to that key. The invite is a link or a QR. Messages show up after both windows sync. The code is in. It has not been used with another person. |
-| 8 | Devices, activity, copy | Revoke a device from the root window. The note list shows which device wrote the current version. Copy a note into a chat as text is in. Recovery restore from the phrase is in the window, and the restored folder enrolls its new device. Not yet done on a second machine. |
+| 8 | Devices, activity, copy | Revoke a device from the root window. The note list shows which device wrote the current version. Copy a note into a chat as text is in. Restore from the recovery phrase and a backup's recovery file is in the window, and the restored folder gets a new device key and enrolls it ([ADR-0007](docs/adr/0007-recovery-is-a-file.md)). Not yet done on a second machine. |
 | 11 | Content-free push | A phone client exists, and a push carries no content. Not started. A phone is another device. |
 
 The network track in [docs/network/README.md](docs/network/README.md) is how a second computer reaches the first without an address being typed. Its replacement test is part of step 6, and it waits with the second computer.
 
 Also here, because they only matter once there is a second computer, and each needs a decision and an ADR before any code: what follows the notebook. Pins, the order of a group, habit check-ins, and the personal dictionary are plain files on one computer today. A check-in is "done on this day", which two computers must combine as a union, not by keeping both versions as notes do. Which of these sync, and by what rule, is the owner's call.
 
+**Recovery is a file, not a mailbox.** Decided 2026-12-01 ([ADR-0007](docs/adr/0007-recovery-is-a-file.md)). The relay holds no recovery copy. The 24 words and a backup restore the identity and the notes, and the words alone restore nothing. Written down so they are not lost, the conditions: a copy is as old as the last backup, so people in shared Spaces should back up more often; a restore always makes a new device key and never reuses an old one; a sealed copy has no attachments or chats; phones and the web make a file backup awkward, so the stage where a stranger can recommend this needs a safety net; and the 24 words remain a single point of dependence until social recovery exists. Later editions, each its own ADR and none built: **B**, a recovery copy on a relay the person runs or pins and never on the introduction list; **C**, an opt-in recovery copy on a relay, off by default, with a plain warning that the relay will see one stable id, which is the only way to restore from the phrase alone; sealing attachments into the recovery file; conversation history in it; and social recovery.
+
 How to get there, in order, with who does each part: [docs/v0.3-plan.md](docs/v0.3-plan.md).
 
-**Exit, last.** The owner uses the notes on a second computer for real work, and uses 1:1 with at least one person, including an offline gap and one restore from the recovery phrase. A green test run is not the exit. Groups and attachments are not this exit.
+**Exit, last.** The owner uses the notes on a second computer for real work, and uses 1:1 with at least one person, including an offline gap and one restore from a backup and the recovery phrase. A green test run is not the exit. Groups and attachments are not this exit.
 
 Not in v0.3: rooms of hundreds, a group ratchet, MLS.
 
@@ -90,7 +92,7 @@ Not in v0.3: rooms of hundreds, a group ratchet, MLS.
 
 These are requirements for the system to stay user-owned after the shell exists. They are not permission to start. They do not add a second membership model. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-- Social recovery: guardians or devices, a threshold, a timelock, no single party able to seize the root.
+- Social recovery: guardians or devices, a threshold, a timelock, no single party able to seize the root. It would replace or share what opens the recovery file ([ADR-0007](docs/adr/0007-recovery-is-a-file.md)), and would not change the file's format. This is how the dependence on the 24 words is meant to be lifted.
 - Operators paid for relay, hosting, or compute. Most people stay clients. Reputation is uptime, not capacity.
 - Agent grants that start empty, expire, and can be revoked, with a local audit log.
 - Sensing that stays on the device unless one task explicitly sends it. No life log.
@@ -122,7 +124,7 @@ Themes only. They are not scheduled, and they do not change v0.1 through v0.3.
 
 | | Theme |
 |:--|:--|
-| v1.5 | Polish a stranger can recommend. Import from other messengers. Push that stays content-free. |
+| v1.5 | Polish a stranger can recommend. Import from other messengers. Push that stays content-free. A safety net for people who do not keep backups: the opt-in recovery copy on a relay, and social recovery. |
 | v2.0 | Mini-apps on the same grants the agent already uses. |
 | v2.5 | Communities, roles, and portable credentials. |
 | v3.0 | Calendar, files, and bridges to other networks. Still no embedded wallet unless the evidence says otherwise. |

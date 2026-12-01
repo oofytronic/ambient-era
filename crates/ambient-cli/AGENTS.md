@@ -4,6 +4,10 @@ The `ambient` command and the library the Linux window calls. It owns the notebo
 
 **Public API:** `Notebook` (the session both the CLI and the window use), `run` (the command line), `Draft`, the sync, pairing, recovery, and network-setting functions re-exported from `lib.rs`, and `Host` with `host`, `set_host`, and the implementations for Linux, macOS, and neither.
 
+## Recovery file
+
+`write_recovery_file(dir, dest)` and `restore_folder(dir, phrase, source)` ([ADR-0007](../../docs/adr/0007-recovery-is-a-file.md)). The recovery file is `AMBRECOV1\n` and then records of a four byte big-endian length and a sealed blob, one blob for each signed event in the notes log, sealed to the identity seal key with the recovery context as the binding. **Nothing sends a recovery blob to a relay**, and a test (`syncing_with_a_relay_puts_nothing_at_the_recovery_context`) holds that. A reader checks every length against what is left of the file before it takes anything, and a file that does not open makes no folder. A restore always makes a new device key and enrolls it, never reusing an old one, and copies `note-files/` from a full copy. Only a notebook that holds the root can write one. The derived value that was the recovery mailbox id is only the blob's binding now, and must not be used as a mailbox id.
+
 ## Invariants
 
 - **The log is the truth.** The sealed file is the source of notes. The search index and every cache are projections. Losing one of them loses nothing.

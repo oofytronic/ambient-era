@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — the recovery copy is a file, not a mailbox on a relay ([ADR-0007](docs/adr/0007-recovery-is-a-file.md))
+
+Spec 02 derived a recovery mailbox id from the root and had the notes sealed into it on a relay, and spec 04 said no mailbox id is ever derived. The one derived id was the only stable id a relay would hold for a person. The owner chose to take the copy off the relay. The same sealed blobs are written to a recovery file that every backup carries, and a restore reads that file, with the 24 words, and always makes a new device key. A sealed copy holds only the file and is safe in a cloud folder. The 24 words alone restore nothing. No byte of a blob, no derivation, and no vector changed, and spec 04 has no exception. The ADR records the conditions (a copy is as old as the last backup, a sealed copy has no attachments or chats, phones and the web need a safety net, the phrase is still a single point of dependence) and the later editions (a recovery copy on a relay the person runs, an opt-in copy on any relay, social recovery). ADR-0006 is unchanged by this and is still waiting for review.
+
 ## 2026-12-10 — the Habits note is the Habits view's, as the Tasks note is the Tasks tab's
 
 The Habits note was in the list of notes. It is now kept out of the list, the groups, the graph, the search, and the palette, and opens as a card over the Habits view, with a way to edit it. It is still an ordinary note underneath.

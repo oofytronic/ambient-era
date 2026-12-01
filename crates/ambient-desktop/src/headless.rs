@@ -894,6 +894,9 @@ fn busy_chat(app: &mut App) {
 fn busy_settings(app: &mut App) {
     app.backup_plan = super::backups::Plan::RECOMMENDED;
     app.keep_custom = true;
+    app.backup_plan.sealed = true;
+    app.restore_from = "/media/a/long/path/to/a/backup/folder/that/goes/on/and/on".to_owned();
+    app.restore_phrase = "word ".repeat(24);
     app.backup_problem =
         "The drive is not there, or it has no room. Plug it in, or choose another place."
             .to_owned();

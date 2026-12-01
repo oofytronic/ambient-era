@@ -55,7 +55,7 @@ v0.1 is **not** an everything app, and it does not run an agent. It is the owner
 2. Write notes in one Notes space. Tasks are lines in notes. Tags, search, and spelling work. Nothing needs a network.
 3. Use it every day. That is the exit.
 
-**v0.1 makes no copy of the notes for you.** Back up, in settings, copies the notebook folder to a place you choose, such as a USB drive or a folder that syncs. It is by hand: nothing reminds you or does it on a schedule. The copy has the key file, so it is as readable as the folder is, and it is only locked if you locked the key file with a passphrase. The recovery phrase brings back the identity. It brings back the notes only from a copy held by a relay that can be reached, and sending the owner's notes to a relay is v0.3. Until you make a copy, a lost disk is lost notes.
+**v0.1 makes no copy of the notes for you.** Back up, in settings, copies the notebook folder to a place you choose, such as a USB drive or a folder that syncs. It is by hand: nothing reminds you or does it on a schedule. The copy has the key file, so it is as readable as the folder is, and it is only locked if you locked the key file with a passphrase. The recovery phrase brings back the identity. Since 2026-12-01 every backup also holds a recovery file, the notes sealed to a key made from the phrase, and with the phrase and a backup you can restore the notes on a new computer ([ADR-0007](docs/adr/0007-recovery-is-a-file.md)). The phrase alone restores nothing, and no relay keeps a copy for you. A sealed copy holds only that file and is safe in a folder that syncs to a cloud. Until you make a copy, a lost disk is lost notes.
 
 The second computer, the relay, 1:1 chat, device revoke, and recovery restore are built and tested in the app. They are not v0.1. They are the first half of v0.3, and they are not what v0.1 promises.
 
@@ -65,7 +65,7 @@ Still one computer and no network. A command palette that reaches every action a
 
 ### v0.3 — the relay, sync, and the network
 
-First the groups and the file bytes, on this computer: a Space of at most 16 members, add and remove, a local block, a relay put limit, and a cited file sealed to the other member. Then the second computer and the 1:1: a relay the owner can reach, a second folder paired to the first, one conversation with one contact by link or QR, an offline gap, and a restore from the recovery phrase. The second computer is the end of v0.3. The groups do not wait for it. The relay is untrusted and self-hostable. What "encrypted" means, and what it does not mean, is [THREAT_MODEL.md](THREAT_MODEL.md).
+First the groups and the file bytes, on this computer: a Space of at most 16 members, add and remove, a local block, a relay put limit, and a cited file sealed to the other member. Then the second computer and the 1:1: a relay the owner can reach, a second folder paired to the first, one conversation with one contact by link or QR, an offline gap, and a restore from a backup and the recovery phrase. The second computer is the end of v0.3. The groups do not wait for it. The relay is untrusted and self-hostable. What "encrypted" means, and what it does not mean, is [THREAT_MODEL.md](THREAT_MODEL.md).
 
 No feed, no P2P, no phone push yet.
 

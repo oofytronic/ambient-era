@@ -39,7 +39,7 @@ pub fn run(
 ) -> Result<(), CliError> {
     let command = args.next().ok_or_else(|| {
         CliError::message(
-            "usage: ambient <init|add|edit|list|search|show|device|pair|sync|card|talk|say|hear|block|add-member|remove-member|phrase|restore> ...",
+            "usage: ambient <init|add|edit|list|search|show|device|pair|sync|card|talk|say|hear|block|add-member|remove-member|phrase|recovery-file|restore> ...",
         )
     })?;
     match command.as_str() {
@@ -61,6 +61,7 @@ pub fn run(
         "remove-member" => remove_member_cmd(args, stdout),
         "phrase" => phrase_cmd(args, stdout),
         "restore" => restore_cmd(args, stdout),
+        "recovery-file" => recovery_file_cmd(args, stdout),
         _ => Err(CliError::message("unknown command")),
     }
 }
@@ -324,16 +325,25 @@ fn restore_cmd(
     args: &mut impl Iterator<Item = String>,
     stdout: &mut impl Write,
 ) -> Result<(), CliError> {
-    let dir = args
-        .next()
-        .ok_or_else(|| CliError::message("usage: ambient restore <dir> <phrase> <relay-url>"))?;
-    let phrase = args
-        .next()
-        .ok_or_else(|| CliError::message("usage: ambient restore <dir> <phrase> <relay-url>"))?;
-    let url = args
-        .next()
-        .ok_or_else(|| CliError::message("usage: ambient restore <dir> <phrase> <relay-url>"))?;
-    crate::restore_folder(Path::new(&dir), &phrase, &url)?;
+    let usage = || {
+        CliError::message("usage: ambient restore <dir> <phrase> <recovery file or backup folder>")
+    };
+    let dir = args.next().ok_or_else(usage)?;
+    let phrase = args.next().ok_or_else(usage)?;
+    let source = args.next().ok_or_else(usage)?;
+    crate::restore_folder(Path::new(&dir), &phrase, Path::new(&source))?;
     writeln!(stdout, "restored {dir}").map_err(|_| CliError::message("stdout"))?;
+    Ok(())
+}
+
+fn recovery_file_cmd(
+    args: &mut impl Iterator<Item = String>,
+    stdout: &mut impl Write,
+) -> Result<(), CliError> {
+    let usage = || CliError::message("usage: ambient recovery-file <dir> <file to write>");
+    let dir = args.next().ok_or_else(usage)?;
+    let dest = args.next().ok_or_else(usage)?;
+    let held = crate::write_recovery_file(Path::new(&dir), Path::new(&dest))?;
+    writeln!(stdout, "wrote {held} events to {dest}").map_err(|_| CliError::message("stdout"))?;
     Ok(())
 }

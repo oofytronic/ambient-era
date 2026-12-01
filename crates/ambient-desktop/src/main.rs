@@ -160,6 +160,8 @@ struct App {
     disk_body: String,
     recovery_phrase: String,
     restore_phrase: String,
+    /// Where the recovery file is: a backup folder, or the file itself.
+    restore_from: String,
     contact_link: String,
     /// This folder's contact signing key, hex.
     contact_key: String,
@@ -572,6 +574,10 @@ enum Message {
     ShowPhrase,
     CopyPhrase,
     RestorePhraseChanged(String),
+    RestoreFromChanged(String),
+    ChooseRestoreFolder,
+    RestoreFolderChosen(Result<PathBuf, String>),
+    PickBackupSealed(bool),
     StartRestore,
     CopyLink,
     ToggleQr,
@@ -1325,6 +1331,7 @@ impl App {
             disk_body: String::new(),
             recovery_phrase: String::new(),
             restore_phrase: String::new(),
+            restore_from: String::new(),
             contact_link: String::new(),
             contact_key: String::new(),
             show_qr: false,
@@ -2629,6 +2636,31 @@ impl App {
                 }
                 Task::none()
             }
+            Message::RestoreFromChanged(text) => {
+                self.restore_from = text;
+                Task::none()
+            }
+            Message::ChooseRestoreFolder => Task::perform(
+                async {
+                    let (sender, receiver) = iced::futures::channel::oneshot::channel();
+                    std::thread::spawn(move || {
+                        let _ = sender.send(ambient_cli::host().choose_folder());
+                    });
+                    receiver
+                        .await
+                        .unwrap_or_else(|_| Err("No folder chosen.".to_owned()))
+                },
+                Message::RestoreFolderChosen,
+            ),
+            Message::RestoreFolderChosen(Ok(path)) => {
+                self.restore_from = path.display().to_string();
+                Task::none()
+            }
+            Message::PickBackupSealed(on) => {
+                self.backup_plan.sealed = on;
+                self.persist_profile();
+                Task::none()
+            }
             Message::ChooseBackupFolder => Task::perform(
                 async {
                     let (sender, receiver) = iced::futures::channel::oneshot::channel();
@@ -2654,7 +2686,7 @@ impl App {
                     self.begin_backup(true)
                 }
             }
-            Message::BackupFolderChosen(Err(err)) => {
+            Message::BackupFolderChosen(Err(err)) | Message::RestoreFolderChosen(Err(err)) => {
                 if err != "No file chosen." {
                     self.say(&err);
                 }
@@ -8031,7 +8063,7 @@ impl App {
     fn recovery_sheet(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let mut body = column![
-            text("This phrase can rebuild the notebook on a new computer. It does not bring back old device keys. Keep it offline.")
+            text("The 24 words are your identity. With a backup they bring your notes back on a new computer. On their own they restore nothing: no copy of your notes is kept anywhere else. Keep the words offline, and keep a backup. A backup made by Back up holds a recovery file that only the words can open.")
                 .size(14)
                 .color(ink.muted),
             action_label("Show recovery phrase", Message::ShowPhrase),
@@ -8046,11 +8078,32 @@ impl App {
             );
             body = body.push(ghost_label("Copy phrase", Message::CopyPhrase));
         }
+        body = body.push(hairline());
         body = body.push(
-            text_input("Paste a recovery phrase", &self.restore_phrase)
+            text("Restore on a new computer: the words, and where the backup is. It makes a new device key here. The old device keys are not brought back, and you can revoke them.")
+                .size(13)
+                .color(ink.muted),
+        );
+        body = body.push(
+            text_input("Paste the 24 words", &self.restore_phrase)
                 .on_input(Message::RestorePhraseChanged)
                 .padding(12)
                 .style(field_style),
+        );
+        body = body.push(
+            row![
+                text_input(
+                    "The backup folder, or its recovery file",
+                    &self.restore_from
+                )
+                .on_input(Message::RestoreFromChanged)
+                .padding(12)
+                .width(Fill)
+                .style(field_style),
+                ghost_label("Choose a folder", Message::ChooseRestoreFolder),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
         );
         body = body.push(action_label(
             "Restore on a new computer",
@@ -11206,6 +11259,7 @@ impl App {
             self.say("Backing up.");
         }
         let keep = self.backup_plan.keep;
+        let sealed = self.backup_plan.sealed;
         let dir = self.dir.clone();
         let name = format!(
             "aerodash-{}",
@@ -11215,7 +11269,7 @@ impl App {
             async move {
                 let (sender, receiver) = iced::futures::channel::oneshot::channel();
                 std::thread::spawn(move || {
-                    let _ = sender.send(make_backup(&dir, &dest, &name, keep));
+                    let _ = sender.send(make_backup(&dir, &dest, &name, keep, sealed));
                 });
                 receiver
                     .await
@@ -11665,16 +11719,24 @@ impl App {
             self.say("Paste the recovery phrase first.");
             return;
         }
+        let from = self.restore_from.trim();
+        if from.is_empty() {
+            self.say(
+                "Choose the backup folder, or its recovery file. The words alone restore nothing.",
+            );
+            return;
+        }
         let path = sibling(&self.dir, "-restored");
         if path.join("key").exists() {
             self.say("Restored folder already exists. Open it separately or delete it first.");
             return;
         }
-        match ambient_cli::restore_folder(&path, phrase, ambient_cli::LOOPBACK_URL) {
+        let source = profile::expand_home(from);
+        match ambient_cli::restore_folder(&path, phrase, &source) {
             Ok(()) => {
                 self.spawn_at(
                     &path,
-                    "Restored. That window holds the root and enrolled this computer. Old devices stay until you revoke them.",
+                    "Restored, with a new device key for this computer. That window holds the root. Revoke the old devices you no longer have.",
                 );
             }
             Err(err) => self.message = err.to_string(),
@@ -12756,6 +12818,7 @@ impl App {
         self.unsaved.clear();
         self.recovery_phrase.clear();
         self.restore_phrase.clear();
+        self.restore_from.clear();
         self.contact_link.clear();
         self.show_qr = false;
         self.qr_bytes = None;
@@ -12891,7 +12954,7 @@ impl App {
         let width = (self.size.width - 64.0).clamp(280.0, 520.0);
         let mut body = column![
             text("Recovery phrase").font(serif()).size(40),
-            text("These words rebuild the notebook on a new computer. They are not a passphrase. A passphrase is optional. It only locks the key file on this computer, and you can set it later in Settings.")
+            text("These 24 words are your identity. With a backup they bring your notes back on a new computer, and on their own they restore nothing. They are not a passphrase. A passphrase is optional. It only locks the key file on this computer, and you can set it later in Settings.")
                 .size(16)
                 .color(ink.muted),
         ]
@@ -12946,7 +13009,7 @@ impl App {
                 ),
                 guide_line(
                     "Recovery",
-                    "The phrase is in Settings if you need to copy it again. Restoring on a new computer does not bring back old device keys.",
+                    "The phrase is in Settings if you need to copy it again. Restoring on a new computer needs the phrase and a backup, and makes a new device key.",
                 ),
                 guide_line(
                     "Your notes",
@@ -13620,6 +13683,13 @@ impl App {
                     .spacing(8),
                 );
         }
+        controls = controls.push(label("What a copy holds")).push(
+            row![
+                choice_button("Full copy", !plan.sealed, Message::PickBackupSealed(false)),
+                choice_button("Sealed copy", plan.sealed, Message::PickBackupSealed(true)),
+            ]
+            .spacing(8),
+        );
         let default = profile::default_backup_dir().display().to_string();
         controls = controls
             .push(label("Where the copies go"))
@@ -13674,12 +13744,16 @@ impl App {
         let ink = self.ink();
         let warn = Color::from_rgb8(184, 78, 62);
         let mut advice = column![].spacing(6);
-        advice = advice.push(if ambient_cli::folder_key_is_wrapped(&self.dir) {
+        advice = advice.push(if self.backup_plan.sealed {
+            text("A sealed copy is locked with your recovery phrase and nothing else is in it, so it is safe to keep in a folder that syncs to the cloud. It cannot be opened without the 24 words, and it has no pictures, files, or chats.")
+                .size(13)
+                .color(ink.muted)
+        } else if ambient_cli::folder_key_is_wrapped(&self.dir) {
             text("The key file is locked with your passphrase, so the copies are locked too.")
                 .size(13)
                 .color(ink.muted)
         } else {
-            text("A copy holds the key file, and the key file is not locked with a passphrase. Anyone who gets a copy can read your notes. Lock the key file in Settings, under Devices, first.")
+            text("A full copy holds the key file, and the key file is not locked with a passphrase. Anyone who gets a copy can read your notes. Lock the key file in Settings, under Devices, or choose a sealed copy.")
                 .size(13)
                 .color(warn)
         });
@@ -13693,11 +13767,17 @@ impl App {
         for line in backups::place_advice(&place) {
             advice = advice.push(text(line).size(13).color(ink.muted));
         }
-        advice.push(
-            text("Keep your recovery phrase somewhere that is not with the copies.")
-                .size(13)
-                .color(ink.muted),
-        )
+        advice
+            .push(
+                text("Keep your recovery phrase somewhere that is not with the copies.")
+                    .size(13)
+                    .color(ink.muted),
+            )
+            .push(
+                text("A copy is only as new as the last time it was made. Anything written since is not in it.")
+                    .size(13)
+                    .color(ink.muted),
+            )
     }
 
     fn backup_section(&self) -> Element<'_, Message> {
@@ -13712,7 +13792,7 @@ impl App {
                 .color(ink.muted)
         };
         let mut body = column![
-            text("Your notes are only on this computer until you copy them somewhere else. A copy has everything: the sealed notes, your chats, and the key file. It leaves out the readable Markdown in the export folder, which has no lock.")
+            text("Your notes are only on this computer until you copy them somewhere else. A full copy has everything: the sealed notes, your chats, the key file, and a recovery file that the 24 words can open. It leaves out the readable Markdown in the export folder, which has no lock. A sealed copy has only the recovery file.")
                 .size(14)
                 .color(ink.muted),
             self.backup_controls(),
@@ -17521,11 +17601,12 @@ fn make_backup(
     dest: &Path,
     name: &str,
     keep: u32,
+    sealed: bool,
 ) -> Result<profile::BackupReport, String> {
     let made = {
         let _notes = notes_lock();
         let _chat = chat_lock();
-        profile::backup_folder(dir, dest, name)
+        profile::backup_folder(dir, dest, name, sealed)
     };
     made.map(|mut report| {
         if let Some(root) = report.path.parent() {
@@ -21543,7 +21624,8 @@ mod app_tests {
             Plan {
                 auto: true,
                 every: Every::Monthly,
-                keep: 10
+                keep: 10,
+                sealed: false,
             }
         );
         // Custom takes digits only, and a number is held between one and ninety-nine.
@@ -21600,7 +21682,7 @@ mod app_tests {
         assert!(app.backup_busy && app.backup_auto_run, "due, and free");
         assert!(app.message.is_empty(), "it makes no noise: {}", app.message);
         // It works: the time is kept, and the program asks for no more until a week has gone by.
-        let report = super::make_backup(&app.dir, &place, "aerodash-2026-11-01-0900", 5);
+        let report = super::make_backup(&app.dir, &place, "aerodash-2026-11-01-0900", 5, false);
         let _ = app.update(Message::BackedUp(report));
         assert!(!app.backup_busy && app.backup_at > 0 && app.backup_problem.is_empty());
         let _ = app.update(Message::BackupCheck);
@@ -21659,7 +21741,7 @@ mod app_tests {
         assert!(app.backup_notice().is_none());
         // A copy the person made by hand also ends a problem that was waiting.
         app.backup_problem = "Old trouble.".to_owned();
-        let report = super::make_backup(&app.dir, &place, "aerodash-2026-11-02-0900", 5);
+        let report = super::make_backup(&app.dir, &place, "aerodash-2026-11-02-0900", 5, false);
         let _ = app.update(Message::BackedUp(report));
         assert!(app.backup_problem.is_empty());
         let _ = (Plan::BY_HAND, std::fs::remove_dir_all(&place));
@@ -21687,8 +21769,8 @@ mod app_tests {
         .iter()
         .enumerate()
         {
-            let report =
-                super::make_backup(&dir, &place, &format!("aerodash-{stamp}"), 2).expect("made");
+            let report = super::make_backup(&dir, &place, &format!("aerodash-{stamp}"), 2, false)
+                .expect("made");
             assert_eq!(report.removed, usize::from(at >= 2), "{at}");
             assert!(report.clear_failed.is_none());
             last = Some(report);
@@ -21737,7 +21819,8 @@ mod app_tests {
             Plan {
                 auto: true,
                 every: Every::Weekly,
-                keep: 5
+                keep: 5,
+                sealed: false,
             }
         );
         drop(app.view());
@@ -22753,8 +22836,8 @@ mod app_tests {
         assert!(app.backup_busy);
 
         // What the worker thread does, and its answer.
-        let report =
-            super::profile::backup_folder(&app.dir, &place, "aerodash-test").expect("the copy");
+        let report = super::profile::backup_folder(&app.dir, &place, "aerodash-test", false)
+            .expect("the copy");
         let _ = app.update(Message::BackedUp(Ok(report.clone())));
         assert!(!app.backup_busy);
         assert!(app.backup_at > 0, "the time is remembered");
@@ -22778,7 +22861,7 @@ mod app_tests {
         let _ = app.update(Message::BackupTo(dir.join("inside").display().to_string()));
         let _ = app.update(Message::BackUp);
         assert!(app.backup_busy);
-        let refused = super::profile::backup_folder(&app.dir, &dir.join("inside"), "copy");
+        let refused = super::profile::backup_folder(&app.dir, &dir.join("inside"), "copy", false);
         let _ = app.update(Message::BackedUp(refused));
         assert!(!app.backup_busy, "it can be tried again");
         assert!(app.message.contains("outside"), "{}", app.message);

@@ -78,7 +78,7 @@ These are the structural problems that decide whether a later version is still u
 
 | Problem | The constraint | What it is not |
 |:--|:--|:--|
-| Recovery for people who will lose a phrase | A threshold of guardians or devices can authorize a key rotation after a timelock. No single party can seize the root. The v0.1 phrase remains the backup until that exists. | A custodian. A passkey that is the root. |
+| Recovery for people who will lose a phrase | A threshold of guardians or devices can authorize a key rotation after a timelock. No single party can seize the root. The phrase and a backup are the recovery until that exists. | A custodian. A passkey that is the root. |
 | Someone has to keep nodes on | People who need a relay, a host, or compute pay the operator who provides it. Reputation is uptime and quality. Most people stay clients. | A token that is the product. An obligation to run a home server. |
 | Agents that can publish or spend | An agent starts with nothing, does one job, and dies. The shape is [docs/agents.md](docs/agents.md). It receives a short-lived scoped grant. The model proposes and the runtime disposes. The grant expires or is revoked. It keeps no memory of its own. Enforcement is on a device or node the owner controls. Consequential actions are in a local log the owner can read. | Standing power. A bot with a memory. A model that is trusted because it said it would ask. |
 | Sensing | Inference and temporary context stay on the owner's devices. Raw sensor data leaves only when chosen for one task. Sensing has a visible indicator. Agents ask for the narrowest context. | A permanent life log. A wearable that uploads by default. |
@@ -115,14 +115,14 @@ A person never points the app at a server. The app ships with a small list of re
 
 ## What happens to a note
 
-This is the path the spec requires. The CLI and the window do steps 1, 3, and 4. They write the recovery copy below. The window can show the phrase and restore from it. The sealed file is still the log. The native client also projects that log into a SQLCipher FTS5 index. `ambient-store` itself is not SQLCipher.
+This is the path the spec requires. The CLI and the window do steps 1, 3, and 4. They write the recovery file below into backups. The window can show the phrase and restore from a backup with it. The sealed file is still the log. The native client also projects that log into a SQLCipher FTS5 index. `ambient-store` itself is not SQLCipher.
 
 1. The device appends a `note.put` event, signed by that device's key, linked to that device's previous event. The append is a compare-and-write: it writes only if the log is still the file it read, and if another writer got there first it reads again and signs again. A lock on a sibling file covers the check and the rename, and the bytes are flushed to disk before the rename.
 2. The local database projects it, and FTS indexes the plaintext. The database file is encrypted. The index never goes to the relay.
 3. The wire bytes are sealed with HPKE to each other device in the Notes space and put in that device's inbox mailbox.
 4. The other device opens the seal, checks the signature and the device chain, and projects the same way.
 
-The machine that holds the root also writes a recovery copy, sealed to a key derived from the root, into a mailbox derived from the root. Pairing does not copy the root. A mnemonic rebuilds the identity and the notes on a new install. It does not recreate device keys. The owner then revokes keys they no longer have.
+The machine that holds the root also writes a recovery file, the identity log and the Notes events sealed to a key derived from the root, into every backup. It is a file, not a mailbox: no relay holds it ([ADR-0007](docs/adr/0007-recovery-is-a-file.md)). Pairing does not copy the root. The mnemonic and a recovery file rebuild the identity and the notes on a new install, with a new device key. The mnemonic alone restores nothing. The owner then revokes keys they no longer have.
 
 The merge applies events in rounds. A note from a signer who is not yet a member waits for an enrollment and is looked at again after each round. It is refused only when no event left can enroll the signer ([ADR-0006](docs/adr/0006-wait-for-enrollment.md)). The outcome does not depend on random event ids or on arrival order.
 

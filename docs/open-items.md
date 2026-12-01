@@ -11,7 +11,7 @@ These are not for an agent to settle.
 | # | What | Why it waits | Where |
 |:--|:--|:--|:--|
 | 1 | **Review and accept the changes to `ambient-spaces`, `ambient-identity`, and `ambient-store`.** The merge now makes a note from a not-yet-enrolled signer wait. There are new `project_log_verified` and `project_notes_verified` functions, and a compare-and-write, `write_log_if`, with a lock. | The repo rules say these crates need owner review. No wire format, key, or signature rule changed. | [ADR-0006](adr/0006-wait-for-enrollment.md) (Proposed), commits `49d82e7` and `398b78c` |
-| 2 | **The recovery mailbox conflicts with the relay spec.** Spec 02 derives it from the root with HKDF so a phrase alone can find the backup. Spec 04 says a mailbox id must never be derived from a key or an identity. Recovery is built and works, so the conflict is live. | It is a privacy question. A stable derived id is exactly what T1 says the relay is not given. Raised twice and not settled. | [spec 02](spec/02-identity-log.md), [spec 04](spec/04-relay-api.md), [THREAT_MODEL.md](../THREAT_MODEL.md) |
+| 2 | **Review and accept [ADR-0007](adr/0007-recovery-is-a-file.md): the recovery copy is a file.** It settled the recovery mailbox conflict on 2026-12-01 by taking the copy off the relay. It is built and tested. It touches the identity and recovery path (`ambient-cli` sync and restore, the window's backups), which needs owner review before it is Accepted. | The repo rules say identity and recovery changes need the owner. | [ADR-0007](adr/0007-recovery-is-a-file.md), [spec 02](spec/02-identity-log.md), [THREAT_MODEL.md](../THREAT_MODEL.md) |
 | 3 | **Licensing.** Undecided. The repo now bundles an English dictionary under the SCOWL and Hunspell notice, which is permissive and has to travel with the list, and a font under the OFL. | Needed before the first user who is not the owner. | [ADR-0004](adr/0004-licensing.md), `crates/ambient-desktop/dict/SCOWL-LICENSE.txt` |
 | 4 | **The dependency bumps.** Dependabot branches for `ed25519-dalek` 3.0.0, `chacha20poly1305` 0.11, `hkdf` 0.13, `sha2` 0.11, `getrandom` 0.4, and one Actions bump. | They are crypto crates, two of them major versions, and they were cut on 2026-11-04 from the old `trunk`. Nobody has built or reviewed them, and they would have to be redone against `test`. | `origin/dependabot/*` |
 | 5 | **Two editing rules changed and may not be what you want.** Enter on an empty list item now ends the list. It used to add another empty item. Tab does nothing in a paragraph. | Taste. Both are one line to reverse. | `continue_enter` and `binding()` in the desktop crate |
@@ -206,6 +206,18 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **There is no vector format for a projection.** The merge rule has tests and no conformance vector, so a second implementation could not check itself against it.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
+
+## Recovery file, what is not done
+
+[ADR-0007](adr/0007-recovery-is-a-file.md) has the reasoning. These are the loose ends it leaves.
+
+- **The phrase is a single point of dependence.** Social recovery is meant to lift it, and is not built.
+- **A copy is as old as the last backup.** A person in a shared Space should back up more often. A shorter default or a copy after changes is not built.
+- **A sealed copy has no attachments and no chats.** Attachment bytes are stored as they were added. Sealing them into the recovery file, and conversation history, are later changes.
+- **Phones and the web have no folder to back up to.** A file is enough for the owner and a few people. The stage where a stranger can recommend this needs a safety net.
+- **Editions B and C are not built.** B is a recovery copy on a relay the person runs or pins and never on the introduction list. C is an opt-in copy on any relay, off by default, with a plain warning, and it is the only way to restore from the phrase alone.
+- **The window restores into a sibling folder** (`<folder>-restored`) and opens it, from Settings, Recovery. A new computer's first screen has no "restore" yet. That is Phase 3 of [v0.3-plan.md](v0.3-plan.md).
+- **A restore from the window has not been done on a second machine.** The CLI and the window are tested on one computer.
 
 ## Not verified
 

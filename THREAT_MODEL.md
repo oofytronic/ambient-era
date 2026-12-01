@@ -37,6 +37,19 @@ Say these limits in the product when a person could reasonably think otherwise.
 - **The person's other devices, while those devices are still members.** They are supposed to read the Notes space.
 - **A public Space.** Public events are signed and readable. Do not describe them as end-to-end encrypted.
 
+## Recovery
+
+Decided on 2026-12-01 in [ADR-0007](docs/adr/0007-recovery-is-a-file.md). Say these things as they are.
+
+- **The 24 words are the identity. They restore nothing by themselves.** No copy of the notes is kept on a relay or anywhere the phrase alone can reach. The words plus a recovery file restore the identity and the notes.
+- **A backup carries a recovery file** when it is made by a notebook that holds the root. The file is the identity log and the notes, sealed to a key made from the phrase. Without the phrase it is unreadable.
+- **A sealed copy** holds only that file. It is safe in a folder that syncs to a cloud, because the cloud holds ciphertext it cannot open. It has no pictures or files that were added to notes, since those are stored as they were added, and no chats.
+- **A full copy** holds the key file, so whoever has it can read the notes unless the key file is locked with a passphrase.
+- **A relay holds no recovery copy and no id that belongs to you over time.** T1 is stated for recovery without a caveat.
+- **A copy is as old as the last backup.** What was written since is lost unless another device or a co-member still has it.
+- **A restore makes a new device key.** It never reuses the old ones, because two live copies of one device key would fork that device's chain in every shared Space. Copying a full copy's folder back is safe only when the old computer is gone.
+- **Losing the phrase and every copy loses the notes.** There is no way to get either back. Social recovery, which could replace or share what opens the recovery file, is on the roadmap and is not built.
+
 ## Trust assumptions for v0.1
 
 | Party | Trusted for | Not trusted for |

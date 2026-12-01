@@ -57,6 +57,9 @@ pub(crate) struct Plan {
     pub every: Every,
     /// How many copies to keep in the place, the newest. Never less than one.
     pub keep: u32,
+    /// A sealed copy holds only a recovery file, which the recovery phrase opens, and leaves out
+    /// the key file and the attachments. It is safe to leave in a folder that syncs to a cloud.
+    pub sealed: bool,
 }
 
 impl Plan {
@@ -65,6 +68,7 @@ impl Plan {
         auto: true,
         every: Every::Weekly,
         keep: 5,
+        sealed: false,
     };
 
     /// What a notebook that has not chosen has: by hand, as it always was.
@@ -72,6 +76,7 @@ impl Plan {
         auto: false,
         every: Every::Weekly,
         keep: 5,
+        sealed: false,
     };
 
     /// Whether the program makes them, which needs both automatic and a rhythm.

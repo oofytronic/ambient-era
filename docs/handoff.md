@@ -82,7 +82,7 @@ Dates are `dates.rs`, a due moment is `due.rs`, the time zone is `zone.rs`, and 
 - Short plain answers. Say what was done, what was not, and what was not seen. Do not claim a visual result.
 - Before a design change, say what you think and ask the one question that matters. The owner rejected two designs for links before settling on the third, so check the model before building.
 - Docs are kept honest and current. Add a [HISTORY.md](../HISTORY.md) entry when a choice changes, and update the desktop `AGENTS.md`, which describes the window in one long paragraph, and [open-items.md](open-items.md).
-- Decisions that need the owner are in the first table of [open-items.md](open-items.md): review of the merge change (ADR-0006), the recovery mailbox conflict with the relay spec, licensing, the crypto dependency bumps, two editing rules, backups by hand, and dev-build optimization.
+- Decisions that need the owner are in the first table of [open-items.md](open-items.md): review of the merge change (ADR-0006), ADR-0007 (the recovery file, which settled the recovery mailbox conflict), licensing, the crypto dependency bumps, two editing rules, backups by hand, and dev-build optimization.
 
 ## First things to look at in the window
 
