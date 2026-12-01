@@ -4011,6 +4011,7 @@ impl App {
                 ));
             }
         } else if self.screen == Screen::Tasks {
+            side = side.push(self.task_modes());
             side = side.push(vscroll(self.task_side()).height(Fill).width(Fill));
         } else {
             side = side.push(self.note_index());
@@ -7420,14 +7421,20 @@ impl App {
         .into()
     }
 
-    /// The three modes of the Tasks tab, as a row of segments.
+    /// The three modes of the Tasks tab, a second row of segments under Notes, Tasks, and Chat.
     fn task_modes(&self) -> Element<'_, Message> {
         let one = |label: &'static str, mode: TaskMode| -> Element<'_, Message> {
-            button(text(label).size(13))
-                .padding([5.0, 12.0])
-                .on_press(Message::ShowTaskMode(mode))
-                .style(segment_style(self.task_mode == mode))
-                .into()
+            button(
+                text(label)
+                    .size(13)
+                    .width(Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            )
+            .width(Fill)
+            .padding([5.0, 6.0])
+            .on_press(Message::ShowTaskMode(mode))
+            .style(segment_style(self.task_mode == mode))
+            .into()
         };
         row![
             one("List", TaskMode::List),
@@ -7438,7 +7445,7 @@ impl App {
         .into()
     }
 
-    /// The Tasks bar: the mode, and beside it what that mode has to say and its controls.
+    /// The Tasks bar: what the mode is, and beside it what that mode has to say and its controls.
     fn task_bar(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let (title, said) = match self.task_mode {
@@ -7481,25 +7488,15 @@ impl App {
             TaskMode::Calendar if !self.compact() => self.cal_controls(),
             _ => space().into(),
         };
-        let modes = self.task_modes();
         if self.pane_inner() >= BAR_ONE_ROW {
-            return row![name, space().width(Fill), modes, tools]
+            return row![name, space().width(Fill), tools]
                 .spacing(16)
                 .align_y(iced::Alignment::Center)
                 .width(Fill)
                 .into();
         }
-        // Not enough room for it all on a line: the name and the modes, then the tools under.
-        column![
-            row![name, space().width(Fill), modes]
-                .spacing(12)
-                .align_y(iced::Alignment::Center)
-                .width(Fill),
-            tools,
-        ]
-        .spacing(6)
-        .width(Fill)
-        .into()
+        // Not enough room for the tools beside the name, so they have the line under it.
+        column![name, tools].spacing(6).width(Fill).into()
     }
 
     /// The Chat bar: who the conversation is with, and the pencil and search.
@@ -9995,7 +9992,14 @@ impl App {
     /// The Tasks tab's list on a narrow window: the ways to look at the tasks, which the panel on
     /// the left is on a wide one.
     fn task_browser(&self) -> Element<'_, Message> {
-        vscroll(self.task_side()).height(Fill).width(Fill).into()
+        column![
+            self.task_modes(),
+            vscroll(self.task_side()).height(Fill).width(Fill)
+        ]
+        .spacing(10)
+        .height(Fill)
+        .width(Fill)
+        .into()
     }
 
     fn note_browser(&self) -> Element<'_, Message> {
