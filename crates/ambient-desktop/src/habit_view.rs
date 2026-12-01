@@ -237,28 +237,21 @@ impl App {
         .into()
     }
 
-    /// What the Day holds: what has a time of day, earliest first and a habit before a task at
-    /// the same minute, and what has none. A task is in it when it is open and its day is today,
-    /// and a habit when it is asked for today.
-    pub(super) fn day_items(&self) -> (Vec<(u32, DayItem<'_>)>, Vec<DayItem<'_>>) {
-        self.day_items_on(self.clock.today)
-    }
-
-    /// The same for any day: the open tasks whose day it is, and the habits asked for on it.
+    /// What a day holds: what has a time of day, earliest first and a habit before a task at the
+    /// same minute, and what has none. The open tasks whose day it is, and the habits asked for on it.
     pub(super) fn day_items_on(
         &self,
         today: super::dates::Date,
     ) -> (Vec<(u32, DayItem<'_>)>, Vec<DayItem<'_>>) {
         let mut timed: Vec<(u32, DayItem<'_>)> = Vec::new();
         let mut anytime: Vec<DayItem<'_>> = Vec::new();
-        // Not `open_tasks`: that is the list the view on the left chose, and the calendar looks at
-        // other days under another view. The Day view still honors what was searched for.
-        let searching = self.task_view == super::TaskView::Day;
-        for task in self.tasks.iter().filter(|task| {
-            !task.done
-                && (!searching || self.task_hit(task))
-                && task.due.is_some_and(|due| due.date == today)
-        }) {
+        // Not `open_tasks`: that is the list the view on the left chose, and the calendar is not
+        // a view of that list.
+        for task in self
+            .tasks
+            .iter()
+            .filter(|task| !task.done && task.due.is_some_and(|due| due.date == today))
+        {
             match task
                 .due
                 .and_then(|due| due.time)
@@ -277,100 +270,6 @@ impl App {
         // Stable, so a habit and a task at one minute keep the order tasks then habits was built in.
         timed.sort_by_key(|(minutes, item)| (*minutes, matches!(item, DayItem::Task(_))));
         (timed, anytime)
-    }
-
-    /// The Day: what today holds in the order of the clock. What has a time is first, with a line
-    /// where the time is now, and what has none is under it. Tasks and habits are the same rows
-    /// as everywhere, so a check here is a check there.
-    pub(super) fn day_list<'a>(&'a self) -> Element<'a, Message> {
-        let ink = self.ink();
-        let today = self.clock.today;
-        let now = self.clock.minutes;
-        let (timed, anytime) = self.day_items();
-        let mut list = column![].spacing(6).width(Fill);
-        if self.compact() {
-            list = list.push(text("Day").font(serif()).size(32));
-        }
-        let overdue = self
-            .open_tasks()
-            .into_iter()
-            .filter(|task| {
-                task.due.is_some_and(|due| {
-                    due.state(today, now) == super::due::State::Late && due.date != today
-                })
-            })
-            .count();
-        let said = if timed.is_empty() && anytime.is_empty() {
-            "Nothing planned for today.".to_owned()
-        } else {
-            format!(
-                "{} planned · {} at a time of day",
-                timed.len() + anytime.len(),
-                timed.len()
-            )
-        };
-        list = list.push(text(said).size(14).color(ink.muted));
-        if overdue > 0 {
-            list = list.push(super::ghost_label_owned(
-                format!(
-                    "{overdue} overdue from before today. Look at {}",
-                    if overdue == 1 { "it" } else { "them" }
-                ),
-                Message::ShowTaskView(super::TaskView::Overdue),
-            ));
-        }
-        let gutter = |words: String, color: Color| {
-            container(text(words).size(12).color(color))
-                .width(72)
-                .padding([12.0, 0.0])
-        };
-        let show = |item: &DayItem<'a>| -> Element<'a, Message> {
-            match item {
-                DayItem::Task(task) => self.task_row(task, 0),
-                DayItem::Habit(habit) => self.habit_today_row(habit, false),
-            }
-        };
-        let mut marked_now = false;
-        let now_line = || {
-            row![
-                gutter(super::clock::clock_text(now / 60, now % 60), ink.accent),
-                container(space().height(1))
-                    .width(Fill)
-                    .height(1)
-                    .style(move |_theme: &Theme| iced::widget::container::Style {
-                        background: Some(iced::Background::Color(ink.accent)),
-                        ..Default::default()
-                    }),
-            ]
-            .align_y(iced::Alignment::Center)
-        };
-        for (minutes, item) in &timed {
-            if !marked_now && *minutes >= now {
-                list = list.push(now_line());
-                marked_now = true;
-            }
-            let past = *minutes < now;
-            list = list.push(
-                row![
-                    gutter(
-                        super::clock::clock_text(minutes / 60, minutes % 60),
-                        if past { ink.muted } else { ink.text },
-                    ),
-                    container(show(item)).width(Fill),
-                ]
-                .align_y(iced::Alignment::Start),
-            );
-        }
-        if !marked_now && !timed.is_empty() {
-            list = list.push(now_line());
-        }
-        if !anytime.is_empty() {
-            list = list.push(text("Any time today").size(13).color(ink.muted));
-            for item in &anytime {
-                list = list.push(show(item));
-            }
-        }
-        list.into()
     }
 
     /// The page of habits: one to add, and each with its week.
@@ -678,8 +577,66 @@ impl App {
         container(grid).padding([6.0, 0.0]).width(Fill).into()
     }
 
-    /// The word in the list on the left, with how many habits are left today.
-    pub(super) fn habits_view_row(&self) -> Element<'_, Message> {
-        self.task_view_row("Habits", self.habits_left(), 0, super::TaskView::Habits)
+    /// The panel on the left of the Habits page: how many are left today, and each habit with a
+    /// round button for today and its name. Pressing the name opens its month in the panel on the
+    /// right. A habit that is not asked for today is paler.
+    pub(super) fn habit_sidebar(&self) -> iced::widget::Column<'_, Message> {
+        let ink = self.ink();
+        let today = self.clock.today;
+        let left = self.habits_left();
+        let summary = if self.habits.is_empty() {
+            "No habits yet.".to_owned()
+        } else if left == 0 {
+            "Nothing left today.".to_owned()
+        } else {
+            format!("{left} left today")
+        };
+        let mut panel = column![
+            text("HABITS").size(11).color(ink.muted).width(Fill),
+            text(summary).size(13).color(ink.muted),
+            space().height(6),
+        ]
+        .spacing(2)
+        .width(Fill);
+        for habit in &self.habits {
+            let counts = self.counts_of(habit);
+            let state = habits::day_state(habit, &counts, today, today, self.week_monday);
+            let asked = habits::due_today(habit, &counts, today, self.week_monday);
+            let open = self.habit_open.as_deref() == Some(habit.key().as_str());
+            let words = if asked { ink.text } else { ink.muted };
+            let check = dot(
+                state,
+                String::new(),
+                22.0,
+                Message::HabitCheck {
+                    key: habit.key(),
+                    day: today.to_string(),
+                },
+            );
+            let (run, _) = habits::streaks(habit, &counts, today, self.week_monday);
+            let mut name = row![text(habit.name.clone()).size(13).color(words).width(Fill)]
+                .align_y(iced::Alignment::Center);
+            if run >= 2 {
+                name = name.push(text(run.to_string()).size(11).color(ink.muted));
+            }
+            panel = panel.push(
+                row![
+                    check,
+                    button(name)
+                        .width(Fill)
+                        .padding([6.0, 8.0])
+                        .on_press(Message::HabitOpen(habit.key()))
+                        .style(super::list_row(open)),
+                ]
+                .spacing(6)
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        if self.habits_note_id().is_some() {
+            panel = panel
+                .push(space().height(10))
+                .push(ghost_label("The Habits note", Message::ToggleHabitsNote));
+        }
+        panel
     }
 }

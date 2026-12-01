@@ -57,7 +57,7 @@ impl App {
     /// The panel on the Tasks tab: the picked task, or the habit that is open, or where the tasks
     /// stand when nothing is picked.
     pub(super) fn task_panel(&self) -> Element<'_, Message> {
-        if self.task_view == TaskView::Habits {
+        if self.task_mode == crate::TaskMode::Habits {
             return self.habit_panel();
         }
         let body = match self.picked_task() {

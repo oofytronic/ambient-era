@@ -272,6 +272,7 @@ struct App {
     cal_month: (i32, u32),
     /// What the Tasks tab is showing.
     task_view: TaskView,
+    task_mode: TaskMode,
     /// What the clock said when it was last read: the day, the minute, and the zone. Everything
     /// on a screen is worked out from this one reading, so it all agrees about now.
     clock: clock::Clock,
@@ -351,6 +352,10 @@ struct App {
     cal_mode: calendar::CalMode,
     cal_day: Option<dates::Date>,
     cal_draft: String,
+    /// The hour pressed in the timeline, in minutes, and the month the mini calendar shows when it
+    /// has been moved off the day the calendar is on.
+    cal_slot: Option<u32>,
+    cal_mini: Option<(i32, u32)>,
     /// The right-press menu, while it is open.
     context: Option<context::Open>,
     subtask_for: Option<(String, usize)>,
@@ -806,6 +811,11 @@ enum Message {
     CalPick(dates::Date),
     CalDraft(String),
     CalAdd,
+    CalSlot {
+        day: dates::Date,
+        minutes: u32,
+    },
+    CalMiniShift(i32),
     ContextEnter,
     /// The Menu key, or Shift and F10.
     ContextKey,
@@ -869,6 +879,7 @@ enum Message {
     ClockTick,
     /// Look at the tasks this way.
     ShowTaskView(TaskView),
+    ShowTaskMode(TaskMode),
     /// Go back from a note, a conversation, a list of tasks, or the graph to the list it came from,
     /// on a narrow window.
     BackToList,
@@ -1071,12 +1082,16 @@ enum TaskView {
     Group(String),
     /// The tasks in one note.
     Note(String),
-    /// The habits, and how they are going.
-    Habits,
-    /// What today holds, in the order of the clock: tasks and habits together.
-    Day,
-    /// A month or a week of the tasks that have a day.
+}
+
+/// Which page the Tasks tab is on. The list is the tasks, filtered by the views in the panel on
+/// the left. The calendar and the habits are pages of their own, each with its own panel.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TaskMode {
+    #[default]
+    List,
     Calendar,
+    Habits,
 }
 
 /// One note in a reading of a group.
@@ -1421,6 +1436,7 @@ impl App {
             cal: None,
             cal_month: (1970, 1),
             task_view: TaskView::Today,
+            task_mode: TaskMode::List,
             clock: clock::Clock::read(&zone::Zone::utc(), None, clock::now_ms()),
             zone: zone::Zone::utc(),
             zone_name: None,
@@ -1468,9 +1484,11 @@ impl App {
             habit_month: (2026, 1),
             habit_draft: String::new(),
             habit_confirm: None,
-            cal_mode: calendar::CalMode::Month,
+            cal_mode: calendar::CalMode::Week,
             cal_day: None,
             cal_draft: String::new(),
+            cal_slot: None,
+            cal_mini: None,
             context: None,
             subtask_for: None,
             subtask_text: String::new(),
@@ -2951,7 +2969,8 @@ impl App {
             Message::ContextRun(at) => self.context_run(at),
             Message::CalMode(mode) => {
                 self.cal_mode = mode;
-                Task::none()
+                self.cal_slot = None;
+                self.cal_to_morning()
             }
             Message::CalShift(steps) => {
                 self.cal_shift(steps);
@@ -2960,10 +2979,30 @@ impl App {
             Message::CalToday => {
                 self.refresh_clock();
                 self.cal_day = None;
-                Task::none()
+                self.cal_mini = None;
+                self.cal_to_morning()
             }
             Message::CalPick(day) => {
                 self.cal_day = Some(day);
+                self.cal_mini = None;
+                Task::none()
+            }
+            Message::CalSlot { day, minutes } => {
+                self.cal_day = Some(day);
+                self.cal_slot = Some(minutes);
+                iced::widget::operation::focus(iced::widget::Id::new("cal-input"))
+            }
+            Message::CalMiniShift(by) => {
+                let on = self.cal_on();
+                let (year, month) = self.cal_mini.unwrap_or((on.year, on.month));
+                let at = dates::Date {
+                    year,
+                    month,
+                    day: 1,
+                };
+                if let Some(moved) = at.plus_months(by) {
+                    self.cal_mini = Some((moved.year, moved.month));
+                }
                 Task::none()
             }
             Message::CalDraft(text) => {
@@ -3308,13 +3347,30 @@ impl App {
                 if self.compact() {
                     self.detail = true;
                 }
-                let habits = view == TaskView::Habits;
                 self.task_view = view;
-                if habits {
-                    self.adopt_habit_ids()
-                } else {
+                self.task_mode = TaskMode::List;
+                Task::none()
+            }
+            Message::ShowTaskMode(mode) => {
+                // From another tab it comes to the Tasks tab first.
+                let first = if self.screen == Screen::Tasks {
                     Task::none()
+                } else {
+                    self.update(Message::ShowTasks)
+                };
+                if self.compact() {
+                    self.detail = true;
                 }
+                self.task_mode = mode;
+                let then = match mode {
+                    TaskMode::Habits => self.adopt_habit_ids(),
+                    TaskMode::Calendar => {
+                        self.refresh_clock();
+                        self.cal_to_morning()
+                    }
+                    TaskMode::List => Task::none(),
+                };
+                Task::batch([first, then])
             }
             Message::ToggleHabitsNote => {
                 self.habits_note_open = !self.habits_note_open;
@@ -3955,7 +4011,7 @@ impl App {
                 ));
             }
         } else if self.screen == Screen::Tasks {
-            side = side.push(vscroll(self.task_sidebar()).height(Fill).width(Fill));
+            side = side.push(vscroll(self.task_side()).height(Fill).width(Fill));
         } else {
             side = side.push(self.note_index());
         }
@@ -3971,23 +4027,15 @@ impl App {
             .into()
     }
 
-    /// The panel on the left of the Tasks tab: the ways to look at the tasks. Dates, the groups
-    /// the notes with tasks are in, and the notes.
-    /// The Day, the Calendar, and the Habits, which come right after Today.
-    fn after_today_rows<'a>(
-        &'a self,
-        panel: iced::widget::Column<'a, Message>,
-        planned: usize,
-    ) -> iced::widget::Column<'a, Message> {
-        let dated = self
-            .tasks
-            .iter()
-            .filter(|task| !task.done && task.due.is_some())
-            .count();
-        panel
-            .push(self.task_view_row("Day", planned, 0, TaskView::Day))
-            .push(self.task_view_row("Calendar", dated, 0, TaskView::Calendar))
-            .push(self.habits_view_row())
+    /// The panel on the left of the List: the ways to look at the tasks. Dates, the groups the
+    /// notes with tasks are in, and the notes.
+    /// The left panel for the mode the Tasks tab is in.
+    fn task_side(&self) -> iced::widget::Column<'_, Message> {
+        match self.task_mode {
+            TaskMode::List => self.task_sidebar(),
+            TaskMode::Calendar => self.cal_sidebar(),
+            TaskMode::Habits => self.habit_sidebar(),
+        }
     }
 
     fn task_sidebar(&self) -> iced::widget::Column<'_, Message> {
@@ -4025,13 +4073,7 @@ impl App {
             ("Done", TaskView::Done),
         ] {
             let n = count(&view);
-            let habits_next = view == TaskView::Today;
             panel = panel.push(self.task_view_row(name, n, 0, view));
-            // The Day and the Habits come right after Today, since they are what Today is for too.
-            if habits_next {
-                let planned = count(&TaskView::Day) + self.habits_due_today().len();
-                panel = self.after_today_rows(panel, planned);
-            }
         }
         // Groups: every group a note with a task is in, and every group that contains it.
         let mut groups: BTreeMap<String, (String, usize, std::collections::BTreeSet<usize>)> =
@@ -4674,10 +4716,10 @@ impl App {
 
     /// The views that are a page of their own and not the list of tasks.
     fn own_page(&self) -> Option<Element<'_, Message>> {
-        match self.task_view {
-            TaskView::Habits => Some(self.habits_pane()),
-            TaskView::Calendar => Some(self.calendar_pane()),
-            _ => None,
+        match self.task_mode {
+            TaskMode::Habits => Some(self.habits_pane()),
+            TaskMode::Calendar => Some(self.calendar_pane()),
+            TaskMode::List => None,
         }
     }
 
@@ -4980,9 +5022,6 @@ impl App {
         if *view == TaskView::Today && (!self.tasks.is_empty() || !self.habits.is_empty()) {
             return self.today_list(ink, &open, &done);
         }
-        if *view == TaskView::Day {
-            return self.day_list();
-        }
         let heading = self.task_view_name();
         if self.tasks.is_empty() {
             list = list.push(text("Nothing to do yet.").font(serif()).size(32));
@@ -5038,9 +5077,6 @@ impl App {
             TaskView::Upcoming => "Nothing coming up.".to_owned(),
             TaskView::NoDate => "Nothing without a date.".to_owned(),
             TaskView::Done => "Nothing done.".to_owned(),
-            TaskView::Habits => "No habits yet.".to_owned(),
-            TaskView::Day => "Nothing planned for today.".to_owned(),
-            TaskView::Calendar => "Nothing on the calendar.".to_owned(),
             TaskView::Open => "Nothing to do.".to_owned(),
             TaskView::Group(name) => format!("Nothing in {name}."),
             TaskView::Note(_) => "Nothing in this note.".to_owned(),
@@ -5180,8 +5216,6 @@ impl App {
         match view {
             TaskView::Open => true,
             TaskView::Done => task.done,
-            TaskView::Habits | TaskView::Calendar => false,
-            TaskView::Day => !task.done && task.due.is_some_and(|due| due.date == self.clock.today),
             TaskView::Today => {
                 !task.done && matches!(state, Some(due::State::Today | due::State::Late))
             }
@@ -5583,9 +5617,6 @@ impl App {
             TaskView::Upcoming => "Upcoming".to_owned(),
             TaskView::NoDate => "No date".to_owned(),
             TaskView::Done => "Done".to_owned(),
-            TaskView::Habits => "Habits".to_owned(),
-            TaskView::Day => "Day".to_owned(),
-            TaskView::Calendar => "Calendar".to_owned(),
             TaskView::Group(key) => self
                 .catalog
                 .iter()
@@ -6693,16 +6724,27 @@ impl App {
                 "Tasks",
                 Message::ShowTaskView(TaskView::Open),
             ),
-            ("Habits", "Tasks", Message::ShowTaskView(TaskView::Habits)),
+            ("Habits", "Tasks", Message::ShowTaskMode(TaskMode::Habits)),
             (
                 "The day in order of time",
-                "Tasks",
-                Message::ShowTaskView(TaskView::Day),
+                "Calendar",
+                Message::Chain(vec![
+                    Message::ShowTaskMode(TaskMode::Calendar),
+                    Message::CalMode(calendar::CalMode::Day),
+                ]),
             ),
             (
                 "Calendar",
                 "Tasks",
-                Message::ShowTaskView(TaskView::Calendar),
+                Message::ShowTaskMode(TaskMode::Calendar),
+            ),
+            (
+                "Calendar by the month",
+                "Calendar",
+                Message::Chain(vec![
+                    Message::ShowTaskMode(TaskMode::Calendar),
+                    Message::CalMode(calendar::CalMode::Month),
+                ]),
             ),
             ("Show or hide done tasks", "Tasks", Message::ToggleDone),
             ("Clear done tasks", "Tasks", Message::AskClearDone),
@@ -7378,28 +7420,52 @@ impl App {
         .into()
     }
 
-    /// The Tasks bar: which view is open, how many it has, and the controls for the list.
+    /// The three modes of the Tasks tab, as a row of segments.
+    fn task_modes(&self) -> Element<'_, Message> {
+        let one = |label: &'static str, mode: TaskMode| -> Element<'_, Message> {
+            button(text(label).size(13))
+                .padding([5.0, 12.0])
+                .on_press(Message::ShowTaskMode(mode))
+                .style(segment_style(self.task_mode == mode))
+                .into()
+        };
+        row![
+            one("List", TaskMode::List),
+            one("Calendar", TaskMode::Calendar),
+            one("Habits", TaskMode::Habits),
+        ]
+        .spacing(4)
+        .into()
+    }
+
+    /// The Tasks bar: the mode, and beside it what that mode has to say and its controls.
     fn task_bar(&self) -> Element<'_, Message> {
         let ink = self.ink();
-        let habits = self.task_view == TaskView::Habits;
-        let calendar = self.task_view == TaskView::Calendar;
-        let said = if calendar {
-            self.cal_title()
-        } else if habits {
-            let left = self.habits_left();
-            format!(
-                "{left} {} left today",
-                if left == 1 { "habit" } else { "habits" }
-            )
-        } else {
-            let open = self.open_tasks().len();
-            format!("{open} {}", if open == 1 { "task" } else { "tasks" })
+        let (title, said) = match self.task_mode {
+            TaskMode::Calendar => ("Calendar".to_owned(), String::new()),
+            TaskMode::Habits => {
+                let left = self.habits_left();
+                (
+                    "Habits".to_owned(),
+                    format!(
+                        "{left} {} left today",
+                        if left == 1 { "habit" } else { "habits" }
+                    ),
+                )
+            }
+            TaskMode::List => {
+                let open = self.open_tasks().len();
+                (
+                    self.task_view_name(),
+                    format!("{open} {}", if open == 1 { "task" } else { "tasks" }),
+                )
+            }
         };
         // The count sits on the title's baseline. A small sans line centered beside a larger
         // serif one rides high, because the two fonts keep their letters at different heights
         // in their lines, so it is moved down by the difference.
         let name = row![
-            text(self.task_view_name()).font(serif()).size(24),
+            text(title).font(serif()).size(24),
             container(text(said).size(13).color(ink.muted)).padding(iced::Padding {
                 top: 7.0,
                 ..iced::Padding::ZERO
@@ -7407,20 +7473,33 @@ impl App {
         ]
         .spacing(12)
         .align_y(iced::Alignment::Center);
-        if habits || calendar {
-            return name.width(Fill).into();
-        }
-        let searching = self.task_search || !self.task_query.trim().is_empty();
-        let tools = self.task_tools(searching);
+        let tools: Element<'_, Message> = match self.task_mode {
+            TaskMode::List => {
+                let searching = self.task_search || !self.task_query.trim().is_empty();
+                self.task_tools(searching)
+            }
+            TaskMode::Calendar if !self.compact() => self.cal_controls(),
+            _ => space().into(),
+        };
+        let modes = self.task_modes();
         if self.pane_inner() >= BAR_ONE_ROW {
-            return row![name, space().width(Fill), tools]
-                .spacing(12)
+            return row![name, space().width(Fill), modes, tools]
+                .spacing(16)
                 .align_y(iced::Alignment::Center)
                 .width(Fill)
                 .into();
         }
-        // Not enough room for the tools beside the name, so they have the line under it.
-        column![name, tools].spacing(6).width(Fill).into()
+        // Not enough room for it all on a line: the name and the modes, then the tools under.
+        column![
+            row![name, space().width(Fill), modes]
+                .spacing(12)
+                .align_y(iced::Alignment::Center)
+                .width(Fill),
+            tools,
+        ]
+        .spacing(6)
+        .width(Fill)
+        .into()
     }
 
     /// The Chat bar: who the conversation is with, and the pencil and search.
@@ -9916,7 +9995,7 @@ impl App {
     /// The Tasks tab's list on a narrow window: the ways to look at the tasks, which the panel on
     /// the left is on a wide one.
     fn task_browser(&self) -> Element<'_, Message> {
-        vscroll(self.task_sidebar()).height(Fill).width(Fill).into()
+        vscroll(self.task_side()).height(Fill).width(Fill).into()
     }
 
     fn note_browser(&self) -> Element<'_, Message> {
@@ -18840,7 +18919,7 @@ mod app_tests {
     fn the_habits_note_is_not_in_the_notes_list_and_opens_over_the_habits_view() {
         let _turn = one_at_a_time();
         let (mut app, dir) = on_tasks("habits-note-hidden");
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         let _ = app.update(Message::HabitDraft("stretch every weekday".to_owned()));
         let _ = app.update(Message::HabitAdd);
         settle(&mut app);
@@ -18863,7 +18942,7 @@ mod app_tests {
         );
         app.palette = None;
         // It opens over the Habits view, and shows the line.
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         let _ = app.update(Message::ShowTasks);
         let _ = app.update(Message::ToggleHabitsNote);
         assert!(app.habits_note_open);
@@ -20959,7 +21038,7 @@ mod app_tests {
     fn a_habit_is_added_from_words_and_written_as_a_line_of_the_habits_note() {
         let _turn = one_at_a_time();
         let (mut app, dir) = on_tasks("habit-add");
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         drop(app.view());
         let _ = app.update(Message::HabitAdd);
         assert!(app.habits.is_empty(), "nothing typed adds nothing");
@@ -21088,7 +21167,7 @@ mod app_tests {
         assert_eq!(again, app.habit_log);
         drop(app.view());
         // The Habits page, with a month open and moved back, and a past day filled in.
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         let _ = app.update(Message::HabitOpen(meditate.clone()));
         assert_eq!(app.habit_month, (2026, 11));
         let _ = app.update(Message::HabitMonth(-1));
@@ -21176,7 +21255,7 @@ mod app_tests {
             "run",
             "known by its name until it has an id"
         );
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         settle(&mut app);
         let id = app.habits[0].id.clone();
         assert_eq!(id.len(), 8);
@@ -21349,7 +21428,7 @@ mod app_tests {
         add(&mut app, "whenever 2026-11-20");
         add(&mut app, "dentist 2026-11-24");
         add(&mut app, "no day at all");
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Calendar));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Calendar));
         let by_day = app.tasks_by_day(day(2026, 11, 1), day(2026, 11, 30));
         let names = |on: Date| -> Vec<String> {
             by_day
@@ -21378,6 +21457,7 @@ mod app_tests {
                 .is_empty(),
             "other months"
         );
+        let _ = app.update(Message::CalMode(CalMode::Month));
         drop(app.view());
         // A month moves by a month, from the chosen day, to the end of a shorter one.
         assert_eq!(app.cal_on(), day(2026, 11, 20));
@@ -21410,11 +21490,70 @@ mod app_tests {
     }
 
     #[test]
+    fn overlapping_blocks_share_a_row_in_lanes_and_the_rest_keep_all_of_it() {
+        use super::calendar::lane_layout;
+        // Two apart: each has the whole width. Two that overlap: side by side, then a lone one.
+        assert_eq!(lane_layout(&[(0, 30), (60, 90)]), [(0, 1), (0, 1)]);
+        assert_eq!(
+            lane_layout(&[(60, 90), (75, 105), (200, 230)]),
+            [(0, 2), (1, 2), (0, 1)]
+        );
+        // A chain: the third is free of the first, so it takes the first's lane.
+        assert_eq!(
+            lane_layout(&[(0, 60), (30, 90), (60, 120)]),
+            [(0, 2), (1, 2), (0, 2)]
+        );
+        assert!(lane_layout(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_calendar_opens_on_a_week_and_a_pressed_hour_is_the_time_of_a_task_added() {
+        use super::calendar::CalMode;
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("calendar-slot");
+        assert_eq!(app.cal_mode, CalMode::Week, "the week is the first view");
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Calendar));
+        assert_eq!(app.task_mode, super::TaskMode::Calendar);
+        let day = super::dates::Date::new(2026, 11, 25).expect("a day");
+        let _ = app.update(Message::CalSlot {
+            day,
+            minutes: 15 * 60,
+        });
+        assert_eq!(app.cal_on(), day);
+        assert_eq!(app.cal_slot, Some(15 * 60));
+        let _ = app.update(Message::CalDraft("water the plants".to_owned()));
+        let _ = app.update(Message::CalAdd);
+        settle(&mut app);
+        assert!(app.cal_draft.is_empty(), "added");
+        assert!(app.cal_slot.is_none(), "the hour is used once");
+        let task = app
+            .tasks
+            .iter()
+            .find(|task| task.text.contains("water the plants"))
+            .expect("the task");
+        let due = task.due.expect("a day");
+        assert_eq!(due.date, day);
+        assert_eq!(due.time.map(|time| (time.hour, time.minute)), Some((15, 0)));
+        // The week, the day and the month all draw, and the mini calendar moves a month apart
+        // from the page.
+        for mode in [CalMode::Day, CalMode::Week, CalMode::Month] {
+            let _ = app.update(Message::CalMode(mode));
+            drop(app.view());
+        }
+        let _ = app.update(Message::CalMiniShift(1));
+        assert_eq!(app.cal_mini, Some((2026, 12)));
+        assert_eq!(app.cal_on(), day, "the page stays where it was");
+        let _ = app.update(Message::CalPick(day));
+        assert!(app.cal_mini.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_task_added_under_the_calendar_goes_on_the_chosen_day_and_keeps_a_time_typed_in_it() {
         let _turn = one_at_a_time();
         let (mut app, dir) = on_tasks("calendar-add");
         let day = super::dates::Date::new(2026, 11, 25).expect("a day");
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Calendar));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Calendar));
         let _ = app.update(Message::CalPick(day));
         // Nothing typed adds nothing.
         let _ = app.update(Message::CalAdd);
@@ -21463,7 +21602,7 @@ mod app_tests {
         assert_eq!(on(&app, 23), 1);
         assert_eq!(on(&app, 24), 0);
         assert_eq!(on(&app, 20), 1, "today, a Friday");
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Calendar));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Calendar));
         let _ = app.update(Message::CalPick(
             super::dates::Date::new(2026, 11, 23).expect("a day"),
         ));
@@ -21486,7 +21625,7 @@ mod app_tests {
             .expect("a row");
         let _ = app.palette_run(at);
         assert_eq!(app.screen, super::Screen::Tasks);
-        assert_eq!(app.task_view, super::TaskView::Calendar);
+        assert_eq!(app.task_mode, super::TaskMode::Calendar);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -21527,8 +21666,11 @@ mod app_tests {
             habit("read", Some(9 * 60)),
             habit("water", None),
         ];
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Day));
-        let (timed, anytime) = app.day_items();
+        let _ = app.update(Message::Chain(vec![
+            Message::ShowTaskMode(super::TaskMode::Calendar),
+            Message::CalMode(super::calendar::CalMode::Day),
+        ]));
+        let (timed, anytime) = app.day_items_on(app.clock.today);
         let name = |item: &DayItem<'_>| match item {
             DayItem::Task(task) => task.text.split_whitespace().next().unwrap_or("").to_owned(),
             DayItem::Habit(habit) => habit.name.clone(),
@@ -21565,7 +21707,7 @@ mod app_tests {
         let _ = app.update(Message::HabitAdd);
         settle(&mut app);
         assert_eq!(app.orphan_checkins(), ["old"]);
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         drop(app.view());
         let _ = app.update(Message::HabitEraseOrphans);
         assert!(app.orphan_checkins().is_empty());
@@ -22254,7 +22396,7 @@ mod app_tests {
     fn a_habit_opens_its_month_in_the_right_panel_and_not_inside_the_list() {
         let _turn = one_at_a_time();
         let (mut app, dir) = on_tasks("habit-panel");
-        let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
         let _ = app.update(Message::HabitDraft("meditate".to_owned()));
         let _ = app.update(Message::HabitAdd);
         settle(&mut app);
@@ -22343,7 +22485,7 @@ mod app_tests {
 
     #[test]
     fn each_tab_has_its_own_bar_over_the_page_and_focus_clears_it() {
-        use super::{Screen, TaskView};
+        use super::{Screen, TaskMode};
         let _turn = one_at_a_time();
         let dir = folder("tab-bars");
         let mut app = open_app(&dir);
@@ -22374,8 +22516,8 @@ mod app_tests {
         }
         let _ = app.update(Message::ShowNotes);
         // Tasks: each view, and the habits.
-        for view in [TaskView::Today, TaskView::Open, TaskView::Habits] {
-            let _ = app.update(Message::ShowTaskView(view));
+        for mode in [TaskMode::List, TaskMode::Calendar, TaskMode::Habits] {
+            let _ = app.update(Message::ShowTaskMode(mode));
             let _ = app.update(Message::ShowTasks);
             drop(app.view());
         }

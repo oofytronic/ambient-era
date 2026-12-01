@@ -284,8 +284,8 @@ fn draw_tasks_and_habits(app: &mut App, screen: &mut Headless, size: Size) {
         }
     }
     app.habit_log.insert("meditate".to_owned(), counts);
-    for view in [super::TaskView::Today, super::TaskView::Habits] {
-        let _ = app.update(Message::ShowTaskView(view));
+    for mode in [super::TaskMode::List, super::TaskMode::Habits] {
+        let _ = app.update(Message::ShowTaskMode(mode));
         let _ = app.update(Message::ShowTasks);
         screen.draw(app, size);
     }
@@ -866,7 +866,7 @@ fn busy_habits(app: &mut App) {
     app.habit_open = Some("meditate for a good while every day".to_owned());
     // Asking about removing it, which is a line of words in the right panel.
     app.habit_confirm = app.habit_open.clone();
-    let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+    let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
     let _ = app.update(Message::ShowTasks);
 }
 
@@ -931,14 +931,17 @@ fn busy_day(app: &mut App) {
         id: String::new(),
         line: 0,
     }];
-    let _ = app.update(Message::ShowTaskView(super::TaskView::Day));
+    let _ = app.update(Message::Chain(vec![
+        Message::ShowTaskMode(super::TaskMode::Calendar),
+        Message::CalMode(super::calendar::CalMode::Day),
+    ]));
     let _ = app.update(Message::ShowTasks);
 }
 
 fn busy_habits_note(app: &mut App) {
     app.show_context = true;
     app.habits_note_open = true;
-    let _ = app.update(Message::ShowTaskView(super::TaskView::Habits));
+    let _ = app.update(Message::ShowTaskMode(super::TaskMode::Habits));
     app.habits_note_open = true;
     let _ = app.update(Message::ShowTasks);
     app.habits_note_open = true;
@@ -963,7 +966,7 @@ fn busy_calendar(app: &mut App) {
         .map(|line| task(line, &format!("{today} 0{}:30", line % 9)))
         .collect();
     app.cal_day = None;
-    let _ = app.update(Message::ShowTaskView(super::TaskView::Calendar));
+    let _ = app.update(Message::ShowTaskMode(super::TaskMode::Calendar));
     let _ = app.update(Message::ShowTasks);
 }
 

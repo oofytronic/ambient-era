@@ -209,11 +209,13 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 
 ## Calendar, what is not done
 
+- **A block is not a length.** A task is drawn 30 minutes and a habit 20 from the time it is due, since neither has an end. They are not resized or dragged.
 - **No events.** A calendar entry is a task with a day, or a habit with a time. There is no event with a start and an end, a length, a place, or guests. That is a new kind of record with its own merge rule, and a shared one is a room, so it waits until sync is proven on two computers and then needs a spec and an ADR.
 - **A task cannot be dragged to another day.** Change its day from the task's menu or its panel.
 - **No import or export of calendars** (ICS, another app's calendar). Import from other apps waits for the work on moving people over.
 - **No reminders,** which need the system's notifications.
-- **A habit shows on the days it is asked for,** and a habit that asks for some days a week shows on every day of the week until its days are met. It is not drawn in the month's cells, only in a day's list.
+- **A habit shows on the days it is asked for,** and a habit that asks for some days a week shows on every day of the week until its days are met. It is in the Day and Week timelines and in the chosen day's list under a month, not in the month's cells.
+- **The week as seven columns needs room.** Under 560 pixels the week is a list of its days.
 - **Done tasks are not in the month,** and the calendar looks at the dated tasks only. A task with no day is not on it.
 - **A long task name is cut in a cell.** The chosen day's list under the grid shows it whole.
 - **There are no keys for the calendar** beyond the buttons. Plain arrows move the picked task on the Tasks tab.

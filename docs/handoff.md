@@ -47,8 +47,8 @@ The owner kept building features on `test`, with a request list and a reply for 
 
 The desktop crate had 284 tests at the end of this stretch, and nothing has been seen in a window.
 
-- **Calendar (2026-12-01).** `calendar.rs`: a month and week view of the tasks that have a day, the chosen day's list under it (`day_items_on`), and a field to add a task on that day. A view over existing lines. No events as their own record.
-- **Habits (2026-12-07).** Ids on the line, `at:` times, weekly totals for counts, a confirmed remove that erases check-ins, an erase for orphaned ones, and the Day view (`TaskView::Day`). The check-ins are still a local file.
+- **Calendar (2026-12-01).** `TaskMode {List, Calendar, Habits}` is the bar of the Tasks tab, and `task_side()` picks each mode's left panel (`task_sidebar`, `cal_sidebar`, `habit_sidebar`). `calendar.rs`: `CalMode {Day, Week, Month}`, default Week. Day and Week are a timeline (`cal_timeline`, `cal_column`, `lane_layout` for overlaps, a now line, a pressed hour is the time of the next task added), Month a grid with the chosen day's list under it, and a narrow Week a list. A view over existing lines (`day_items_on`). No events as their own record.
+- **Habits (2026-12-07).** Ids on the line, `at:` times, weekly totals for counts, a confirmed remove that erases check-ins, an erase for orphaned ones, and the Day, which is the Calendar on Day. The check-ins are still a local file.
 
 Things the owner has said, so they are not asked again: the web version is wanted after the Linux window and the Mac app. Tasks should grow to be very feature-heavy, with advanced task management. Import from other apps waits for the work on moving people over. Items 24 to 26 (spelling, accessibility, transitions) are the next ones, and the owner revises the plan before they start.
 

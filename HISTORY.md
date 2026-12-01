@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-01 — the Tasks tab has three modes, and the calendar is a timeline
+
+The left panel of the Tasks tab listed Today, Overdue, and No date beside the Day, the Calendar, and the Habits, which are pages. It made the pages look like filters. The bar now has three modes, List, Calendar, and Habits, and each has its own left panel. The List keeps the filters, the groups, and the notes, and the search, hide-done, clear-done, and the Tasks note belong to it alone. The Calendar's left panel is a month of day numbers and nothing else, and its page opens on a week as a timeline of hours, with Day and Month beside it. The Habits' left panel is the habits, and the Day view is gone: a day is the Calendar on Day. A task or habit with a time is a block that starts when it is due, with a fixed length because nothing here has one, and those that overlap share the row. Pressing an hour chooses it as the time for the task typed above the timeline. Nothing is a new record, and a window too narrow for seven columns shows the week as a list.
+
 ## 2026-12-01 — a month and week calendar
 
 The Tasks tab has a Calendar: a month or a week of the open tasks that have a day, with the habits and tasks of the chosen day under it and a field to add a task on that day. It is a view over lines already in notes. It adds no record, nothing syncs, and an event with a length or guests is not built. The palette now opens a task view from any tab.
