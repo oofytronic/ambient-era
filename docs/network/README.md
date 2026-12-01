@@ -57,7 +57,7 @@ The program is `ambient-relay` in this repo. There is no package to install and 
 
 The notes window already starts one on this computer. Restarting the window does not empty its mail. That relay still only listens on this machine, in the clear. It is not the introduction list.
 
-A relay another computer can reach is the same program, on a machine that stays on, given a directory:
+For a Raspberry Pi, with the commands in order, see [raspberry-pi.md](raspberry-pi.md). A relay another computer can reach is the same program, on a machine that stays on, given a directory:
 
 ```
 ambient-relay 8787 /var/lib/ambient-relay
