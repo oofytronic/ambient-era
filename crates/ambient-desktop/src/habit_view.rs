@@ -124,6 +124,21 @@ impl App {
         due
     }
 
+    /// The habits asked for on a day, or done on it. For today that is `habits_due_today`.
+    pub(super) fn habits_on(&self, day: super::dates::Date) -> Vec<&Habit> {
+        if day == self.clock.today {
+            return self.habits_due_today();
+        }
+        self.habits
+            .iter()
+            .filter(|habit| {
+                let counts = self.counts_of(habit);
+                habits::scheduled(habit, &counts, day, self.week_monday)
+                    || habits::done_on(habit, &counts, day)
+            })
+            .collect()
+    }
+
     /// How many habits are asked for today and not done.
     pub(super) fn habits_left(&self) -> usize {
         let today = self.clock.today;
@@ -153,11 +168,21 @@ impl App {
     /// puts its time of day in front of how it is going, which the day's timeline has no need of
     /// because it shows the time beside the row.
     pub(super) fn habit_today_row(&self, habit: &Habit, with_time: bool) -> Element<'_, Message> {
+        self.habit_row_on(habit, self.clock.today, with_time)
+    }
+
+    /// One habit on `day`: a round button for that day, its name, and how it is going.
+    pub(super) fn habit_row_on(
+        &self,
+        habit: &Habit,
+        day: super::dates::Date,
+        with_time: bool,
+    ) -> Element<'_, Message> {
         let ink = self.ink();
         let today = self.clock.today;
         let counts = self.counts_of(habit);
-        let done = habits::done_on(habit, &counts, today);
-        let now = habits::count_on(&counts, today);
+        let done = habits::done_on(habit, &counts, day);
+        let now = habits::count_on(&counts, day);
         let state = if done { Day::Done } else { Day::Open };
         let label = if habit.target > 1 && !done && now > 0 {
             now.to_string()
@@ -167,7 +192,11 @@ impl App {
         let (week_done, asked) = habits::last_week(habit, &counts, today, self.week_monday);
         let mut small = how_it_is_going(habit, week_done, asked);
         if habit.target > 1 {
-            small = format!("{now} of {} today · {small}", habit.target);
+            small = format!(
+                "{now} of {} {} · {small}",
+                habit.target,
+                if day == today { "today" } else { "that day" }
+            );
             if let Some(week) = self.week_count_line(habit, &counts) {
                 small = format!("{small} · {week}");
             }
@@ -188,7 +217,7 @@ impl App {
             28.0,
             Message::HabitCheck {
                 key: habit.key(),
-                day: today.to_string(),
+                day: day.to_string(),
             },
         );
         mouse_area(
@@ -212,14 +241,24 @@ impl App {
     /// the same minute, and what has none. A task is in it when it is open and its day is today,
     /// and a habit when it is asked for today.
     pub(super) fn day_items(&self) -> (Vec<(u32, DayItem<'_>)>, Vec<DayItem<'_>>) {
-        let today = self.clock.today;
+        self.day_items_on(self.clock.today)
+    }
+
+    /// The same for any day: the open tasks whose day it is, and the habits asked for on it.
+    pub(super) fn day_items_on(
+        &self,
+        today: super::dates::Date,
+    ) -> (Vec<(u32, DayItem<'_>)>, Vec<DayItem<'_>>) {
         let mut timed: Vec<(u32, DayItem<'_>)> = Vec::new();
         let mut anytime: Vec<DayItem<'_>> = Vec::new();
-        for task in self
-            .open_tasks()
-            .into_iter()
-            .filter(|task| task.due.is_some_and(|due| due.date == today))
-        {
+        // Not `open_tasks`: that is the list the view on the left chose, and the calendar looks at
+        // other days under another view. The Day view still honors what was searched for.
+        let searching = self.task_view == super::TaskView::Day;
+        for task in self.tasks.iter().filter(|task| {
+            !task.done
+                && (!searching || self.task_hit(task))
+                && task.due.is_some_and(|due| due.date == today)
+        }) {
             match task
                 .due
                 .and_then(|due| due.time)
@@ -229,7 +268,7 @@ impl App {
                 None => anytime.push(DayItem::Task(task)),
             }
         }
-        for habit in self.habits_due_today() {
+        for habit in self.habits_on(today) {
             match habit.at {
                 Some(minutes) => timed.push((minutes, DayItem::Habit(habit))),
                 None => anytime.push(DayItem::Habit(habit)),

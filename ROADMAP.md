@@ -43,7 +43,7 @@ Named by the owner on 2026-12-09. Desktop only, still one person on one computer
 | Writing | A page that styles as it is typed, tables with editing, pasted screenshots, find and replace, a typeface, size, width, and spacing of the owner's choice, and a focus mode. A long note stays quick to type in. | Built |
 | Finding and moving | A command palette that reaches every action, quick capture, templates and a daily note, pins, Alt and the arrows through notes and chats, and a right-press menu on every row and on the writing. | Built |
 | Organizing | Links between notes, groups made from tags and renamed or merged everywhere, a graph that fills the page, versions and a recently deleted list. | Built |
-| Tasks | A task is a line in a note. Today, Overdue, Upcoming, and a Day in the order of the clock. Times, repeats, priority, subtasks, snooze, and plain-language adding. | Built |
+| Tasks | A task is a line in a note. Today, Overdue, Upcoming, a Day in the order of the clock, and a month and week Calendar. Times, repeats, priority, subtasks, snooze, and plain-language adding. | Built |
 | Habits | A habit is a line in a note and is known by an id. Schedules, times of day, counts with a weekly total, and a kind way of saying how it is going. Check-ins stay on this computer. | Built. Reminders are not |
 | Getting out | Export a note or a group as Markdown or a page to print as a PDF, automatic backups with advice about where copies go, and a window that remembers where it was. | Built |
 | Care | A Spelling card, a motion setting that follows the system, the keys listed in Settings, and layout tested at every width without a window. | Built. No screen reader |

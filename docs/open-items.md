@@ -207,6 +207,18 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
 
+## Calendar, what is not done
+
+- **No events.** A calendar entry is a task with a day, or a habit with a time. There is no event with a start and an end, a length, a place, or guests. That is a new kind of record with its own merge rule, and a shared one is a room, so it waits until sync is proven on two computers and then needs a spec and an ADR.
+- **A task cannot be dragged to another day.** Change its day from the task's menu or its panel.
+- **No import or export of calendars** (ICS, another app's calendar). Import from other apps waits for the work on moving people over.
+- **No reminders,** which need the system's notifications.
+- **A habit shows on the days it is asked for,** and a habit that asks for some days a week shows on every day of the week until its days are met. It is not drawn in the month's cells, only in a day's list.
+- **Done tasks are not in the month,** and the calendar looks at the dated tasks only. A task with no day is not on it.
+- **A long task name is cut in a cell.** The chosen day's list under the grid shows it whole.
+- **There are no keys for the calendar** beyond the buttons. Plain arrows move the picked task on the Tasks tab.
+- **Not looked at in a window.** The layout is checked at every width by the headless sweep.
+
 ## Recovery file, what is not done
 
 [ADR-0007](adr/0007-recovery-is-a-file.md) has the reasoning. These are the loose ends it leaves.

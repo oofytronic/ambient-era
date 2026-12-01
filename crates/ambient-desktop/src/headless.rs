@@ -944,6 +944,34 @@ fn busy_habits_note(app: &mut App) {
     app.habits_note_open = true;
 }
 
+fn busy_calendar(app: &mut App) {
+    app.show_context = true;
+    let today = app.clock.today.to_string();
+    let task = |line: usize, due: &str| super::TaskRow {
+        note_id: "t".to_owned(),
+        note_title: "Tasks".to_owned(),
+        line,
+        done: false,
+        due: super::due::Due::of(due),
+        priority: None,
+        depth: 0,
+        parent: None,
+        kids: (0, 0),
+        text: format!("a task with a rather long name that goes on {due}"),
+    };
+    app.tasks = (0..9)
+        .map(|line| task(line, &format!("{today} 0{}:30", line % 9)))
+        .collect();
+    app.cal_day = None;
+    let _ = app.update(Message::ShowTaskView(super::TaskView::Calendar));
+    let _ = app.update(Message::ShowTasks);
+}
+
+fn busy_calendar_week(app: &mut App) {
+    busy_calendar(app);
+    app.cal_mode = super::calendar::CalMode::Week;
+}
+
 fn busy_menu(app: &mut App) {
     // At the far corner, so the menu has to be kept inside the window to stay clear of its edge.
     super::context::note_pointer(Point::new(5000.0, 5000.0));
@@ -986,6 +1014,14 @@ fn busy_states() -> Vec<Busy> {
             "the Habits note card over the Habits view",
             Box::new(busy_habits_note),
         ),
+        (
+            "the calendar by the month, with a crowded day",
+            Box::new(busy_calendar),
+        ),
+        (
+            "the calendar by the week, with a crowded day",
+            Box::new(busy_calendar_week),
+        ),
         ("a right-press menu in the far corner", Box::new(busy_menu)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
@@ -1019,6 +1055,8 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.habit_open = None;
             app.habit_confirm = None;
             app.habits_note_open = false;
+            app.cal_mode = super::calendar::CalMode::Month;
+            app.cal_day = None;
             app.context = None;
             app.task_pick = None;
             let _ = app.update(Message::ShowNotes);

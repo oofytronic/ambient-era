@@ -61,7 +61,7 @@ The second computer, the relay, 1:1 chat, device revoke, and recovery restore ar
 
 ### v0.2 — the window, grown up
 
-Still one computer and no network. A command palette that reaches every action and a right-press menu on every row. Notes linked to each other, groups made from tags, and a graph. Tasks with times, repeats, priority, subtasks, and a Day in the order of the clock. Habits known by an id, with times and weekly totals. Tables, pasted screenshots, and export to Markdown or a page you print as a PDF. Automatic backups and a window that remembers where it was. Check-ins, pins, and the order of a group stay on this computer. See [ROADMAP.md](ROADMAP.md).
+Still one computer and no network. A command palette that reaches every action and a right-press menu on every row. Notes linked to each other, groups made from tags, and a graph. Tasks with times, repeats, priority, subtasks, a Day in the order of the clock, and a month and week calendar. Habits known by an id, with times and weekly totals. Tables, pasted screenshots, and export to Markdown or a page you print as a PDF. Automatic backups and a window that remembers where it was. Check-ins, pins, and the order of a group stay on this computer. See [ROADMAP.md](ROADMAP.md).
 
 ### v0.3 — the relay, sync, and the network
 
