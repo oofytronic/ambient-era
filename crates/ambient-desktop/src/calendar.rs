@@ -44,6 +44,8 @@ const CELL_SHORT: f32 = 54.0;
 const CELL_WORDS: f32 = 92.0;
 /// How many tasks a day in a month names before it says how many more.
 const NAMED: usize = 3;
+/// How wide the page has to be for the day and month buttons to sit beside the arrows.
+const CONTROLS_ONE_ROW: f32 = 400.0;
 /// A week narrower than this is a list of its days, not seven columns.
 const WEEK_COLUMNS: f32 = 560.0;
 
@@ -224,6 +226,16 @@ impl App {
         let mut page = column![].spacing(10).width(Fill).height(Fill);
         if self.compact() {
             page = page.push(Self::detail_header("‹ Tasks", Vec::new()));
+            page = page.push(
+                container(
+                    text(self.cal_title())
+                        .font(serif())
+                        .size(20)
+                        .color(self.ink().text),
+                )
+                .width(Fill)
+                .clip(true),
+            );
             page = page.push(self.cal_controls());
         }
         match self.cal_mode {
@@ -292,7 +304,6 @@ impl App {
     /// The title, `‹ Today ›`, and Day, Week, Month. In the bar on a wide window, and at the top
     /// of the page on a narrow one.
     pub(super) fn cal_controls(&self) -> Element<'_, Message> {
-        let ink = self.ink();
         let step = |glyph: &'static str, by: i32| {
             button(text(glyph).size(18))
                 .padding([2, 10])
@@ -312,27 +323,15 @@ impl App {
             self.cal_pill("Month", CalMode::Month),
         ]
         .spacing(4);
-        let title = text(self.cal_title())
-            .font(serif())
-            .size(20)
-            .color(ink.text);
-        if self.pane_inner() >= 520.0 {
-            row![title, space().width(Fill), nav, modes]
+        // Both groups are always the same width, whatever the title says, so they never move. When
+        // the page cannot hold the two side by side they have a line each.
+        if self.pane_inner() >= CONTROLS_ONE_ROW {
+            row![nav, modes]
                 .spacing(14)
                 .align_y(iced::Alignment::Center)
-                .width(Fill)
                 .into()
         } else {
-            column![
-                title,
-                row![nav, space().width(Fill), modes]
-                    .spacing(8)
-                    .align_y(iced::Alignment::Center)
-                    .width(Fill),
-            ]
-            .spacing(6)
-            .width(Fill)
-            .into()
+            column![nav, modes].spacing(6).into()
         }
     }
 

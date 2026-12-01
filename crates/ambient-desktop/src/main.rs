@@ -7449,7 +7449,7 @@ impl App {
     fn task_bar(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let (title, said) = match self.task_mode {
-            TaskMode::Calendar => ("Calendar".to_owned(), String::new()),
+            TaskMode::Calendar => ("Calendar".to_owned(), self.cal_title()),
             TaskMode::Habits => {
                 let left = self.habits_left();
                 (
@@ -7489,14 +7489,19 @@ impl App {
             _ => space().into(),
         };
         if self.pane_inner() >= BAR_ONE_ROW {
-            return row![name, space().width(Fill), tools]
+            // The name has what is left, and is cut when it is long, so the tools keep their
+            // place and nothing runs past the edge.
+            return row![container(name).width(Fill).clip(true), tools]
                 .spacing(16)
                 .align_y(iced::Alignment::Center)
                 .width(Fill)
                 .into();
         }
         // Not enough room for the tools beside the name, so they have the line under it.
-        column![name, tools].spacing(6).width(Fill).into()
+        column![container(name).width(Fill).clip(true), tools]
+            .spacing(6)
+            .width(Fill)
+            .into()
     }
 
     /// The Chat bar: who the conversation is with, and the pencil and search.
