@@ -39,7 +39,6 @@ mod lane;
 mod markdown;
 mod panels;
 mod profile;
-mod slots;
 mod table;
 mod taskmeta;
 mod zone;
@@ -428,6 +427,8 @@ struct App {
     link_draft: String,
     /// What the note links to from its top: note ids and `#group` paths.
     refs: Vec<String>,
+    /// Which dropdown of the note's bar is open, if one is.
+    meta_menu: Option<MetaMenu>,
     tag_draft: String,
     /// The notes the open note links to, as id and title.
     links_to: Vec<(String, String)>,
@@ -558,6 +559,9 @@ enum Message {
     OpenGroup(String),
     /// Open a group's own note, made the first time, by the group's path.
     ViewGroupNote(String),
+    /// Open a dropdown of the note's bar, or close it.
+    ToggleMetaMenu(MetaMenu),
+    CloseMetaMenu,
     CompleteVersion {
         id: String,
         version: String,
@@ -1105,6 +1109,13 @@ enum TaskView {
     Note(String),
 }
 
+/// The two dropdowns in a note's bar: its tags and groups, and its links.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MetaMenu {
+    Tags,
+    Links,
+}
+
 /// Which page the Tasks tab is on. The list is the tasks, filtered by the views in the panel on
 /// the left. The calendar and the habits are pages of their own, each with its own panel.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1547,6 +1558,7 @@ impl App {
             link: String::new(),
             link_draft: String::new(),
             refs: Vec::new(),
+            meta_menu: None,
             tag_draft: String::new(),
             links_to: Vec::new(),
             graph_edges: Vec::new(),
@@ -2053,6 +2065,21 @@ impl App {
                 Task::none()
             }
             Message::ViewGroupNote(path) => self.view_group_note(&path),
+            Message::ToggleMetaMenu(kind) => {
+                if self.meta_menu == Some(kind) {
+                    self.meta_menu = None;
+                    return Task::none();
+                }
+                self.meta_menu = Some(kind);
+                focus_named(match kind {
+                    MetaMenu::Tags => "note-tag",
+                    MetaMenu::Links => "note-link",
+                })
+            }
+            Message::CloseMetaMenu => {
+                self.meta_menu = None;
+                Task::none()
+            }
             Message::OpenGroup(key) => {
                 self.open_group(&key);
                 Task::none()
@@ -3137,6 +3164,7 @@ impl App {
             }
             Message::RenameSave => self.rename_save(),
             Message::CloseOverlays => {
+                self.meta_menu = None;
                 self.context = None;
                 self.rename = None;
                 self.palette = None;
@@ -7459,50 +7487,57 @@ impl App {
                 .style(title_style)
                 .into(),
         };
-        // What goes at the end of the title: the links, and the button for writing alone.
-        let mut tail = row![].spacing(12).align_y(iced::Alignment::Center);
+        // What goes at the end of the title: the tags and links, the count of links, and the
+        // button for writing alone.
+        let focus_button = || {
+            mini_button(
+                mini_handle(Mini::Focus, self.is_dark()),
+                "Write without distractions",
+                Message::ToggleFocus,
+            )
+        };
+        let mut tail = row![self.meta_buttons()]
+            .spacing(12)
+            .align_y(iced::Alignment::Center);
         if let Some(line) = self.link_counts() {
             tail = tail.push(line);
         }
         if self.editing_note() {
-            tail = tail.push(mini_button(
-                mini_handle(Mini::Focus, self.is_dark()),
-                "Write without distractions",
-                Message::ToggleFocus,
-            ));
+            tail = tail.push(focus_button());
         }
-        // Several tags need room of their own, so they have the line under the title.
-        if self.pane_inner() >= BAR_ONE_ROW && self.tags.len() <= 3 {
-            // Room for all of it on one line: the title, the tags in the middle of the bar, and
-            // the end. The tags stay in the middle however long the title is.
-            let wide = markdown::measured(&self.title_text, serif(), 26.0);
-            let dark = self.is_dark();
+        // The title has what the end leaves, and a small mark shows when it is cut off.
+        let wide = markdown::measured(&self.title_text, serif(), 26.0);
+        let cut = wide > self.pane_inner() - NOTE_TAIL;
+        let title: Element<'_, Message> = if cut {
             let mark = container(text("…").font(serif()).size(26))
-                .width(slots::MARK)
-                .align_x(iced::alignment::Horizontal::Right)
-                .style(move |_theme: &Theme| container::Style {
-                    background: Some(iced::Background::Color(Ink::from_dark(dark).bg)),
-                    ..Default::default()
-                });
-            return slots::slots(
-                container(title).width(Fill).into(),
-                self.tag_chips(),
-                tail.into(),
-                wide,
-                mark.into(),
-            );
-        }
-        // Not enough room: the title has the line with the end, and the tags have the one under.
-        column![
-            row![container(title).width(Fill), tail]
+                .width(Fill)
+                .align_x(iced::alignment::Horizontal::Right);
+            iced::widget::stack![container(title).width(Fill).clip(true), mark].into()
+        } else {
+            container(title).width(Fill).clip(true).into()
+        };
+        if self.pane_inner() >= BAR_ONE_ROW {
+            return row![title, tail]
                 .spacing(12)
                 .align_y(iced::Alignment::Center)
-                .width(Fill),
-            self.tag_chips(),
-        ]
-        .spacing(6)
-        .width(Fill)
-        .into()
+                .width(Fill)
+                .into();
+        }
+        // Not enough room: the title has the line with the focus button, and the rest the one under.
+        let mut under = row![self.meta_buttons()]
+            .spacing(12)
+            .align_y(iced::Alignment::Center);
+        if let Some(line) = self.link_counts() {
+            under = under.push(line);
+        }
+        let mut top = row![title].spacing(12).align_y(iced::Alignment::Center);
+        if self.editing_note() {
+            top = top.push(focus_button());
+        }
+        column![top.width(Fill), under]
+            .spacing(6)
+            .width(Fill)
+            .into()
     }
 
     /// The three modes of the Tasks tab, a second row of segments under Notes, Tasks, and Chat.
@@ -8872,6 +8907,7 @@ impl App {
     }
 
     fn show_note(&mut self, id: &str) {
+        self.meta_menu = None;
         self.remember_place();
         self.history_open = false;
         self.deleted_open = false;
@@ -8935,6 +8971,7 @@ impl App {
     }
 
     fn clear_editor(&mut self) {
+        self.meta_menu = None;
         self.older = None;
         self.version_wait = None;
         self.send_open = false;
@@ -9136,29 +9173,6 @@ impl App {
         self.arm_pause();
     }
 
-    /// A link at the top of the note as a chip: its name opens it, and the cross removes it.
-    fn ref_chip(&self, entry: &str) -> Element<'_, Message> {
-        row![
-            hover_label(
-                button(text(self.ref_label(entry)).size(12))
-                    .padding([4, 8])
-                    .on_press(Message::OpenRef(entry.to_owned()))
-                    .style(ghost_style),
-                "Open what this note links to",
-            ),
-            hover_label(
-                button(text("×").size(12))
-                    .padding([4, 6])
-                    .on_press(Message::RemoveRef(entry.to_owned()))
-                    .style(ghost_style),
-                "Remove this link",
-            ),
-        ]
-        .spacing(0)
-        .align_y(iced::Alignment::Center)
-        .into()
-    }
-
     /// What a link at the top of the note says: a note's title, or `# ` and a group's path.
     fn ref_label(&self, entry: &str) -> String {
         match entry.strip_prefix('#') {
@@ -9210,95 +9224,180 @@ impl App {
         )
     }
 
-    fn tag_chips(&self) -> Element<'_, Message> {
-        let mut chips = row![].spacing(6).align_y(iced::Alignment::Center);
-        for tag in &self.tags {
-            let label = tag.clone();
-            chips = chips.push(
-                button(text(format!("{label}  ×")).size(12))
-                    .padding([4, 8])
-                    .on_press(Message::RemoveTag(label))
+    /// The tags and the links of a note, as two small buttons that open a dropdown each, so the bar
+    /// stays small however many there are.
+    fn meta_buttons(&self) -> Element<'_, Message> {
+        row![
+            self.meta_button(MetaMenu::Tags),
+            self.meta_button(MetaMenu::Links)
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center)
+        .into()
+    }
+
+    fn meta_button(&self, kind: MetaMenu) -> Element<'_, Message> {
+        let (name, count) = match kind {
+            MetaMenu::Tags => ("Tags", self.tags.len()),
+            MetaMenu::Links => (
+                "Links",
+                self.refs.len() + usize::from(!self.link.is_empty()),
+            ),
+        };
+        let open = self.meta_menu == Some(kind);
+        let label = if count == 0 {
+            name.to_owned()
+        } else {
+            format!("{name} · {count}")
+        };
+        let face = button(text(label).size(13))
+            .padding([4, 10])
+            .on_press(Message::ToggleMetaMenu(kind))
+            .style(list_row(open));
+        anchored(
+            face,
+            open.then(|| self.meta_card(kind)),
+            Message::CloseMetaMenu,
+        )
+    }
+
+    /// What is in a dropdown: the field, what fits what is typed, and what the note has. The
+    /// pieces are always there, empty or not, so the field keeps its place and its caret as
+    /// options come and go.
+    fn meta_card(&self, kind: MetaMenu) -> Element<'_, Message> {
+        let ink = self.ink();
+        let (field, options, have) = match kind {
+            MetaMenu::Tags => (
+                text_input("Add a tag or group", &self.tag_draft)
+                    .id(iced::widget::Id::new("note-tag"))
+                    .on_input(Message::TagDraft)
+                    .on_submit(Message::AddTag),
+                self.tag_options(),
+                self.tag_rows(),
+            ),
+            MetaMenu::Links => (
+                text_input("Add a note, a group, or an address", &self.link_draft)
+                    .id(iced::widget::Id::new("note-link"))
+                    .on_input(Message::LinkDraft)
+                    .on_submit(Message::SetLink),
+                self.link_option_rows(),
+                self.link_rows(),
+            ),
+        };
+        let empty = match kind {
+            MetaMenu::Tags => "No tags. A tag with a slash is a group inside a group.",
+            MetaMenu::Links => "No links. Link to a note, a group, or a web address.",
+        };
+        let have: Element<'_, Message> = if have.is_empty() {
+            text(empty).size(12).color(ink.muted).into()
+        } else {
+            column(have).spacing(2).into()
+        };
+        container(
+            column![
+                field.padding([6, 8]).size(13).style(field_style),
+                column(options).spacing(2),
+                hairline(),
+                have,
+            ]
+            .spacing(8),
+        )
+        .padding(10)
+        .width(300)
+        .style(card_style)
+        .into()
+    }
+
+    /// A row in a dropdown that does one thing when pressed.
+    fn drop_row(label: String, message: Message) -> Element<'static, Message> {
+        button(text(label).size(13).width(Fill))
+            .width(Fill)
+            .padding([5, 8])
+            .on_press(message)
+            .style(list_row(false))
+            .into()
+    }
+
+    /// A row for something the note has: its name, which opens it, and a cross that removes it.
+    fn have_row(
+        label: String,
+        open: Option<Message>,
+        remove: Message,
+    ) -> Element<'static, Message> {
+        let name = button(text(label).size(13).width(Fill))
+            .width(Fill)
+            .padding([5, 8])
+            .style(list_row(false));
+        let name = match open {
+            Some(message) => name.on_press(message),
+            None => name,
+        };
+        row![
+            name,
+            hover_label(
+                button(text("×").size(13))
+                    .padding([5, 8])
+                    .on_press(remove)
                     .style(ghost_style),
-            );
-        }
-        chips = chips.push(
-            text_input("Add a tag or group", &self.tag_draft)
-                .id(iced::widget::Id::new("note-tag"))
-                .on_input(Message::TagDraft)
-                .on_submit(Message::AddTag)
-                .padding([4, 8])
-                .size(13)
-                .width(140)
-                .style(field_style),
-        );
-        for entry in &self.refs {
-            chips = chips.push(self.ref_chip(entry));
-        }
-        chips = chips.push(
-            text_input("Add a link", &self.link_draft)
-                .id(iced::widget::Id::new("note-link"))
-                .on_input(Message::LinkDraft)
-                .on_submit(Message::SetLink)
-                .padding([4, 8])
-                .size(13)
-                // Beside a web link the field is smaller, so the row keeps its line.
-                .width(if self.link.is_empty() { 140 } else { 96 })
-                .style(field_style),
-        );
-        if !self.link.is_empty() {
-            // Only an arrow, with the address when it is pointed at, so the row keeps its line.
-            chips = chips.push(
-                tooltip(
-                    button(text("↗").size(12))
-                        .padding([4, 8])
-                        .on_press(Message::OpenNoteLink)
-                        .style(ghost_style),
-                    container(text(format!("Open {}", link_host(&self.link))).size(12))
-                        .padding([4, 8])
-                        .style(card_style),
-                    tooltip::Position::Top,
-                )
-                .gap(6),
-            );
-            chips = chips.push(hover_label(
-                button(text("×").size(12))
-                    .padding([4, 6])
-                    .on_press(Message::RemoveLink)
-                    .style(ghost_style),
-                "Remove the web link",
+                "Remove",
+            ),
+        ]
+        .align_y(iced::Alignment::Center)
+        .into()
+    }
+
+    /// Tags that fit what is typed, as rows to press.
+    fn tag_options(&self) -> Vec<Element<'_, Message>> {
+        self.tag_suggestions()
+            .into_iter()
+            .map(|tag| Self::drop_row(tag.clone(), Message::PickSuggestion(tag)))
+            .collect()
+    }
+
+    fn tag_rows(&self) -> Vec<Element<'_, Message>> {
+        self.tags
+            .iter()
+            .map(|tag| Self::have_row(tag.clone(), None, Message::RemoveTag(tag.clone())))
+            .collect()
+    }
+
+    /// Notes and groups that fit what is typed, and the web address if that is what it is.
+    fn link_option_rows(&self) -> Vec<Element<'_, Message>> {
+        let mut rows: Vec<Element<'_, Message>> = self
+            .link_options()
+            .into_iter()
+            .map(|(entry, label)| Self::drop_row(label, Message::AddRef(entry)))
+            .collect();
+        let typed = self.link_draft.trim();
+        if typed.contains("://") || (typed.contains('.') && !typed.contains(' ')) {
+            rows.push(Self::drop_row(
+                format!("Use {typed} as the web address"),
+                Message::SetLink,
             ));
         }
-        // The same two rows whether or not there is anything to offer. The field is in the first,
-        // and if the shape of what holds it changed on the first key, the field would be built
-        // again, lose the caret, and the next keys would go to the page.
-        let offered = self.tag_suggestions();
-        let mut more = row![].spacing(6).align_y(iced::Alignment::Center);
-        if !offered.is_empty() {
-            more = more.push(text("Used before").size(12).color(self.ink().muted));
+        rows
+    }
+
+    fn link_rows(&self) -> Vec<Element<'_, Message>> {
+        let mut rows: Vec<Element<'_, Message>> = self
+            .refs
+            .iter()
+            .map(|entry| {
+                Self::have_row(
+                    self.ref_label(entry),
+                    Some(Message::OpenRef(entry.clone())),
+                    Message::RemoveRef(entry.clone()),
+                )
+            })
+            .collect();
+        if !self.link.is_empty() {
+            rows.push(Self::have_row(
+                format!("↗ {}", link_host(&self.link)),
+                Some(Message::OpenNoteLink),
+                Message::RemoveLink,
+            ));
         }
-        for tag in offered {
-            more = more.push(
-                button(text(tag.clone()).size(12))
-                    .padding([3, 8])
-                    .on_press(Message::PickSuggestion(tag))
-                    .style(ghost_style),
-            );
-        }
-        let options = self.link_options();
-        if !options.is_empty() {
-            more = more.push(text("Link to").size(12).color(self.ink().muted));
-        }
-        for (entry, label) in options {
-            more = more.push(
-                button(text(label).size(12))
-                    .padding([3, 8])
-                    .on_press(Message::AddRef(entry))
-                    .style(ghost_style),
-            );
-        }
-        column![chips.wrap().vertical_spacing(4), more]
-            .spacing(0)
-            .into()
+        rows
     }
 
     /// Tags already used in other notes that fit what is typed, and are not on this note. Those
@@ -11082,7 +11181,7 @@ impl App {
                         .style(title_style)
                         .into(),
                 });
-                page = page.push(self.tag_chips());
+                page = page.push(self.meta_buttons());
                 if let Some(line) = self.link_counts() {
                     page = page.push(line);
                 }
@@ -17942,6 +18041,10 @@ const FOCUS_TOP: f32 = 34.0;
 /// How wide the page has to be for a bar to have everything on one line. Under it the bar has two.
 const BAR_ONE_ROW: f32 = 700.0;
 
+/// About how much of a note's bar the end takes: the two dropdown buttons, the count of links, and
+/// the focus button. A title wider than what is left of the bar is cut off, and says so.
+const NOTE_TAIL: f32 = 340.0;
+
 /// How long a page takes to fade in when the tab changes.
 const FADE: Duration = Duration::from_millis(140);
 
@@ -20683,26 +20786,34 @@ mod app_tests {
     }
 
     #[test]
-    fn typing_a_tag_does_not_change_the_shape_of_the_tag_row() {
+    fn typing_in_a_dropdown_does_not_change_the_shape_of_what_holds_the_field() {
         let _turn = one_at_a_time();
         let dir = folder("tag-shape");
         let mut app = open_app(&dir);
         wide(&mut app);
         app.catalog = vec![summary("a", &["recipes"])];
         let _ = app.update(Message::TitleChanged("A note".to_owned()));
-        // Nothing offered, then something offered, then nothing again: the row is built the
+        // Nothing offered, then something offered, then nothing again: the dropdown is built the
         // same way each time, so the field keeps its place and the caret.
-        for draft in ["", "r", "re", "rez", ""] {
-            let _ = app.update(Message::TagDraft(draft.to_owned()));
-            let row = app.tag_chips();
-            let tree = iced::advanced::widget::Tree::new(&row);
-            assert_eq!(tree.children.len(), 2, "two rows for {draft:?}");
-            assert_eq!(
-                tree.children.first().map(|first| first.children.len()),
-                Some(2),
-                "the tag field and the link field are the first row, for {draft:?}"
-            );
+        for kind in [super::MetaMenu::Tags, super::MetaMenu::Links] {
+            for draft in ["", "r", "re", "rez", ""] {
+                let _ = app.update(Message::TagDraft(draft.to_owned()));
+                let _ = app.update(Message::LinkDraft(draft.to_owned()));
+                let card = app.meta_card(kind);
+                let tree = iced::advanced::widget::Tree::new(&card);
+                // The field, what fits, a line, and what the note has: always those four.
+                assert_eq!(tree.children.len(), 4, "{kind:?} for {draft:?}");
+            }
         }
+        // The dropdowns open from the bar, one at a time, and a press elsewhere closes them.
+        let _ = app.update(Message::ToggleMetaMenu(super::MetaMenu::Tags));
+        assert_eq!(app.meta_menu, Some(super::MetaMenu::Tags));
+        drop(app.view());
+        let _ = app.update(Message::ToggleMetaMenu(super::MetaMenu::Links));
+        assert_eq!(app.meta_menu, Some(super::MetaMenu::Links));
+        drop(app.view());
+        let _ = app.update(Message::CloseMetaMenu);
+        assert_eq!(app.meta_menu, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

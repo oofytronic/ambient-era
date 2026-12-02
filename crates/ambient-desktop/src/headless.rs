@@ -1217,55 +1217,6 @@ fn the_link_suggestions_float_and_do_not_move_the_page() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The bar's three slots, found as the node with exactly four children (left, middle, right,
-/// and the mark) near the top: the middle one's midpoint and the bar's.
-fn bar_middle(screen: &mut Headless, app: &App, size: Size) -> Option<(f32, f32, f32)> {
-    fn find(node: &Node, at: Point, out: &mut Option<(f32, f32, f32)>) {
-        let b = node.bounds();
-        let (x, y) = (at.x + b.x, at.y + b.y);
-        if out.is_none() && node.children().len() == 4 && b.width > 500.0 && y < 120.0 {
-            if let Some(middle) = node.children().get(1) {
-                let m = middle.bounds();
-                *out = Some((x + b.width / 2.0, x + m.x + m.width / 2.0, m.width));
-            }
-            return;
-        }
-        for child in node.children() {
-            find(child, Point::new(x, y), out);
-        }
-    }
-    let (root, _) = screen.layout(app, size);
-    let mut found = None;
-    find(&root, Point::ORIGIN, &mut found);
-    found
-}
-
-#[test]
-fn the_tags_stay_in_the_middle_of_the_note_bar_however_long_the_title_is() {
-    let _turn = super::tests_support::one_at_a_time();
-    let (mut app, dir) = app_in("headless-bar-middle");
-    let size = Size::new(1600.0, 800.0);
-    let _ = app.update(Message::Resized(size));
-    wide_or_not(&mut app, 1600.0);
-    let _ = app.update(Message::NewNote);
-    app.tags = vec!["Novel".to_owned(), "research".to_owned()];
-    let mut screen = Headless::new();
-    for title in [
-        "Short",
-        "A rather long title that goes on and on and on and on and on and on and on and on and on and on and on",
-    ] {
-        app.title_text = title.to_owned();
-        let (bar, middle, width) = bar_middle(&mut screen, &app, size).expect("the bar has slots");
-        assert!(width > 100.0, "the tags have a width: {width}");
-        assert!(
-            (bar - middle).abs() < 1.5,
-            "{title}: bar middle {bar}, tags middle {middle}"
-        );
-        screen.draw(&app, size);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// The menu on a right-press: what it offers, that it opens on a real right-press of a row, that
 /// it stays inside the window, and that a press on an item runs it and a press elsewhere closes it.
 #[test]
@@ -1432,6 +1383,36 @@ fn the_suggestions_after_a_double_bracket_are_drawn_for_notes_and_for_groups() {
             differ > 1_000,
             "no suggestions are drawn after {text:?}: {differ}"
         );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The tags and the links of a note are two dropdowns in the bar, and each draws a card when it is
+/// open, with the field and what the note has in it.
+#[test]
+fn the_tag_and_link_dropdowns_in_the_note_bar_are_drawn_when_open() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-meta-drawn");
+    let mut screen = Headless::new();
+    let size = Size::new(1100.0, 760.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1100.0);
+    let _ = app.update(Message::NewNote);
+    app.tags = vec!["Novel/Part 1".to_owned(), "research".to_owned()];
+    let shot = |app: &App, screen: &mut Headless| {
+        frame_pixels(app, size, Size::new(1100, 760), false, &mut screen.renderer)
+    };
+    let closed = shot(&app, &mut screen);
+    for kind in [super::MetaMenu::Tags, super::MetaMenu::Links] {
+        let _ = app.update(Message::ToggleMetaMenu(kind));
+        let open = shot(&app, &mut screen);
+        let differ = open
+            .chunks(4)
+            .zip(closed.chunks(4))
+            .filter(|(a, b)| a[..3] != b[..3])
+            .count();
+        assert!(differ > 500, "{kind:?} draws no card: {differ}");
+        let _ = app.update(Message::CloseMetaMenu);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
