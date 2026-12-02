@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-02 — the three tabs know about each other
+
+The owner asked for the tabs to be more connected, and the first step was three things. A chat message's right-press menu is no longer only Copy: it can Make a task (its first line, kept as written, with no day read out of it) and Add to the open note as a quotation. The panel of a note now also lists the open tasks written in it, the tasks that cite it, and the conversations with a message that cites it, and each opens the Tasks tab on that task or the chat. A group in view says how many open tasks are written in it and goes to them. The palette now finds groups by their path, tasks by their words, and conversations by their name or by what was said in them. Nothing is a new record: the conversations' cites and texts are read where the chat list already reads every conversation, and the newest 400 messages of each are searched. Not done: a hit inside a message does not open at that message, and a task cannot yet be sent to a chat.
+
 ## 2026-12-02 — the tags and links of a note are two dropdowns at the right of its bar
 
 The tag and link fields, their suggestions, and every tag and link a note had were all in the bar, and it filled up. They are now two small buttons, Tags and Links, each with its count, at the right of the bar before the button for writing alone. Each opens a dropdown with the field, the options that fit what is typed under it, and what the note has with a cross to remove it. Nothing is added to the bar when something is typed or added. The title has the rest of the bar, and a small mark shows when it is cut off. The bar of three slots with the tags kept in the exact middle is gone, since the middle is empty now, and so is its test. On a narrow window the title has a line with the writing-alone button, and the two buttons have the one under it, and on the narrowest they are above the writing.

@@ -129,7 +129,7 @@ impl App {
             Target::Task { id, line } => self.task_items(id, *line),
             Target::Habit(key) => self.habit_items(key),
             Target::Chat(id) => chat_items(id),
-            Target::Bubble(words) => vec![item("Copy", "", Message::CopyChat(words.clone()))],
+            Target::Bubble(words) => self.bubble_items(words),
             Target::Editor => self.editor_items(),
         }
     }
@@ -329,6 +329,24 @@ impl App {
                 open(Message::HabitAskRemove(key.to_owned())),
             ),
         ]
+    }
+
+    /// A chat message can be copied, made a task, or put in the open note as a quotation.
+    fn bubble_items(&self, words: &str) -> Vec<Item> {
+        let mut items = vec![item("Copy", "", Message::CopyChat(words.to_owned()))];
+        items.push(after(item(
+            "Make a task",
+            "In your tasks",
+            Message::TaskFromChat(words.to_owned()),
+        )));
+        if self.selected.is_some() {
+            items.push(item(
+                "Add to the open note",
+                "As a quotation",
+                Message::QuoteIntoNote(words.to_owned()),
+            ));
+        }
+        items
     }
 
     fn editor_items(&self) -> Vec<Item> {

@@ -252,6 +252,10 @@ struct App {
     chat_last: BTreeMap<String, (String, String)>,
     /// How many messages each conversation had last time the list was read.
     chat_count: BTreeMap<String, usize>,
+    /// The conversations that cite each note, by the note's id.
+    chat_cited: BTreeMap<String, Vec<String>>,
+    /// What was said in each conversation, for the palette to search.
+    chat_texts: BTreeMap<String, Vec<String>>,
     /// How many this computer has already looked at. A local file, not the log.
     seen_count: BTreeMap<String, usize>,
     chat_query: String,
@@ -559,6 +563,10 @@ enum Message {
     OpenGroup(String),
     /// Open a group's own note, made the first time, by the group's path.
     ViewGroupNote(String),
+    /// Make a task of the words of a chat message.
+    TaskFromChat(String),
+    /// Put the words of a chat message into the open note, as a quotation.
+    QuoteIntoNote(String),
     /// Open a dropdown of the note's bar, or close it.
     ToggleMetaMenu(MetaMenu),
     CloseMetaMenu,
@@ -1457,6 +1465,8 @@ impl App {
             task_rename_text: String::new(),
             chat_last: BTreeMap::new(),
             chat_count: BTreeMap::new(),
+            chat_cited: BTreeMap::new(),
+            chat_texts: BTreeMap::new(),
             seen_count: BTreeMap::new(),
             chat_query: String::new(),
             hide_done: false,
@@ -2065,6 +2075,8 @@ impl App {
                 Task::none()
             }
             Message::ViewGroupNote(path) => self.view_group_note(&path),
+            Message::TaskFromChat(words) => self.task_from_message(&words),
+            Message::QuoteIntoNote(words) => self.quote_into_note(&words),
             Message::ToggleMetaMenu(kind) => {
                 if self.meta_menu == Some(kind) {
                     self.meta_menu = None;
@@ -4374,10 +4386,7 @@ impl App {
         }
         let list = self.list_rows();
         if let Some(tag) = &self.tag {
-            block = block.push(ghost_label(
-                "View the group's note",
-                Message::ViewGroupNote(tag.clone()),
-            ));
+            block = block.push(self.group_hub(tag));
         }
         if let Some(from) = self
             .tag
@@ -4405,6 +4414,26 @@ impl App {
             )
             .push(action_fill("New note", Message::NewNote))
             .into()
+    }
+
+    /// What a group in view offers under the list: its own note, and the tasks written in it.
+    fn group_hub(&self, tag: &str) -> Element<'_, Message> {
+        let mut hub = row![ghost_label(
+            "View the group's note",
+            Message::ViewGroupNote(tag.to_owned()),
+        )]
+        .spacing(4);
+        let open = self.open_tasks_in_group(tag);
+        if open > 0 {
+            hub = hub.push(ghost_label_owned(
+                format!("{open} open {}", if open == 1 { "task" } else { "tasks" }),
+                Message::Chain(vec![
+                    Message::ShowTaskMode(TaskMode::List),
+                    Message::ShowTaskView(TaskView::Group(tag.to_owned())),
+                ]),
+            ));
+        }
+        hub.wrap().vertical_spacing(2).into()
     }
 
     /// A group in the list: a handle to fold it, its name, and how many notes are in it. The
@@ -6952,8 +6981,71 @@ impl App {
                     run: Message::Select(note.id.clone()),
                 }),
         );
+        if !query.trim().is_empty() {
+            rows.extend(self.palette_elsewhere(query));
+        }
         // With nothing typed, a short list to choose from. Typing narrows all of them.
         rows.truncate(if query.trim().is_empty() { 14 } else { 24 });
+        rows
+    }
+
+    /// What else the words typed in the palette name: groups, tasks, and conversations, by their
+    /// names and by what was said in them.
+    fn palette_elsewhere(&self, query: &str) -> Vec<PaletteRow> {
+        let mut rows: Vec<PaletteRow> = Vec::new();
+        for path in self
+            .group_paths()
+            .into_iter()
+            .filter(|path| palette_matches(query, path))
+            .take(4)
+        {
+            rows.push(PaletteRow {
+                label: path.clone(),
+                hint: "Group".to_owned(),
+                run: Message::OpenGroup(group_key(&tag_path(&path))),
+            });
+        }
+        for task in self
+            .tasks
+            .iter()
+            .filter(|task| !task.done)
+            .filter(|task| palette_matches(query, &markdown::task_words(&task.text)))
+            .take(5)
+        {
+            rows.push(PaletteRow {
+                label: markdown::task_words(&task.text),
+                hint: format!("Task · {}", task.note_title),
+                run: Message::Chain(vec![
+                    Message::ShowTaskMode(TaskMode::List),
+                    Message::PickTaskRow {
+                        id: task.note_id.clone(),
+                        line: task.line,
+                    },
+                ]),
+            });
+        }
+        for chat in &self.chats {
+            let name = self.chat_name(chat);
+            let said = self
+                .chat_texts
+                .get(&chat.id)
+                .is_some_and(|texts| texts.iter().any(|words| palette_matches(query, words)));
+            let hint = if palette_matches(query, &name) {
+                "Chat"
+            } else if said {
+                "Chat · said there"
+            } else {
+                continue;
+            };
+            rows.push(PaletteRow {
+                label: name,
+                hint: hint.to_owned(),
+                run: Message::SelectChat(chat.id.clone()),
+            });
+            if rows.len() >= 14 {
+                break;
+            }
+        }
         rows
     }
 
@@ -9554,8 +9646,17 @@ impl App {
             }
         }
         self.chat_last.clear();
+        self.chat_cited.clear();
+        self.chat_texts.clear();
         let mut learned = false;
         for row in rows {
+            for note in &row.cited {
+                self.chat_cited
+                    .entry(note.clone())
+                    .or_default()
+                    .push(row.id.clone());
+            }
+            self.chat_texts.insert(row.id.clone(), row.texts.clone());
             self.chat_count.insert(row.id.clone(), row.count);
             if let std::collections::btree_map::Entry::Vacant(slot) =
                 self.seen_count.entry(row.id.clone())
@@ -9813,6 +9914,69 @@ impl App {
         seen.into_values().collect()
     }
 
+    /// A task made of a chat message: its first line, kept as written. A day or a priority in the
+    /// words is not read out of them, since they were not typed as a task.
+    fn task_from_message(&mut self, words: &str) -> Task<Message> {
+        let first = words
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or("");
+        let first: String = first.chars().take(200).collect();
+        if first.is_empty() {
+            self.say("There is nothing in that message to make a task of.");
+            return Task::none();
+        }
+        let held_draft = std::mem::replace(&mut self.task_draft, first);
+        let held_due = std::mem::take(&mut self.new_due);
+        let held_cite = self.task_cite.take();
+        let held_literal = std::mem::replace(&mut self.quick_literal, true);
+        let follow = self.add_loose_task();
+        self.quick_literal = held_literal;
+        let failed = !self.task_draft.is_empty();
+        self.task_draft = held_draft;
+        self.new_due = held_due;
+        self.task_cite = held_cite;
+        if !failed {
+            self.say("Added to your tasks.");
+        }
+        follow
+    }
+
+    /// The words of a chat message in the open note, as a quotation of their own, at the caret.
+    fn quote_into_note(&mut self, words: &str) -> Task<Message> {
+        if !self.editing_note() && self.selected.is_none() {
+            self.say("Open a note first.");
+            return Task::none();
+        }
+        let mut quote = String::new();
+        for line in words.trim().lines() {
+            quote.push_str("> ");
+            quote.push_str(line);
+            quote.push('\n');
+        }
+        if quote.is_empty() {
+            return Task::none();
+        }
+        let text = self.body.text();
+        let caret = self.body.caret_byte().min(text.len());
+        let mut next = String::new();
+        next.push_str(text.get(..caret).unwrap_or(""));
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str(&quote);
+        let at = next.len();
+        next.push_str(text.get(caret..).unwrap_or(""));
+        self.revise(Burst::Break, |app| {
+            app.body.load(&next);
+            app.body.place_byte(at);
+            true
+        });
+        self.say("Added to the open note.");
+        self.note_follow(false)
+    }
+
     /// A group's own note, in the editor. It is made the first time it is asked for, and is not in
     /// the list of notes. What is written in it, and what it links to, is the group's.
     fn view_group_note(&mut self, path: &str) -> Task<Message> {
@@ -9846,6 +10010,20 @@ impl App {
         self.load_sealed("");
         let follow = self.start_save(true);
         Task::batch([follow, focus_named("note-body")])
+    }
+
+    /// How many open tasks are written in notes of a group, or of a group inside it.
+    fn open_tasks_in_group(&self, key: &str) -> usize {
+        self.tasks
+            .iter()
+            .filter(|task| !task.done)
+            .filter(|task| {
+                self.catalog
+                    .iter()
+                    .find(|note| note.id == task.note_id)
+                    .is_some_and(|note| in_group(&note.tags, key))
+            })
+            .count()
     }
 
     /// Show one group in the notes list, from a link to it.
@@ -11339,6 +11517,9 @@ impl App {
         if self.cached_backlinks.is_empty()
             && self.links_to.is_empty()
             && self.group_links_to.is_empty()
+            && self.tasks_in_note().is_empty()
+            && self.tasks_citing_note().is_empty()
+            && self.chats_citing_note().is_empty()
         {
             links = links.push(
                 text("Notes this one links to, and notes that link here, gather in this panel. Link with [[, and to a group with [[#. Tags under the title make groups: Novel/Part 1 is a group inside Novel.")
@@ -11373,8 +11554,146 @@ impl App {
         if !self.cached_backlinks.is_empty() {
             links = links.push(self.link_section("Linked from", &self.cached_backlinks));
         }
+        // The other tabs: the tasks written in this note, the tasks that cite it, and the chats
+        // that cite it.
+        for (heading, tasks) in [
+            ("Tasks in this note", self.tasks_in_note()),
+            ("Tasks that cite this note", self.tasks_citing_note()),
+        ] {
+            if !tasks.is_empty() {
+                links = links.push(self.task_section(heading, &tasks));
+            }
+        }
+        let chats = self.chats_citing_note();
+        if !chats.is_empty() {
+            links = links.push(self.chat_section(&chats));
+        }
         links = links.push(ghost_label("Link to a group", Message::StartGroupLink));
         links.into()
+    }
+
+    /// The open tasks written in the open note.
+    fn tasks_in_note(&self) -> Vec<(String, usize, String)> {
+        let Some(id) = &self.selected else {
+            return Vec::new();
+        };
+        self.tasks
+            .iter()
+            .filter(|task| !task.done && task.note_id == *id)
+            .map(|task| {
+                (
+                    task.note_id.clone(),
+                    task.line,
+                    markdown::task_words(&task.text),
+                )
+            })
+            .take(30)
+            .collect()
+    }
+
+    /// The open tasks, in any note, that cite the open note.
+    fn tasks_citing_note(&self) -> Vec<(String, usize, String)> {
+        let Some(id) = &self.selected else {
+            return Vec::new();
+        };
+        self.tasks
+            .iter()
+            .filter(|task| {
+                !task.done
+                    && task.note_id != *id
+                    && markdown::task_cites(&task.text)
+                        .iter()
+                        .any(|(target, _)| target == id)
+            })
+            .map(|task| {
+                (
+                    task.note_id.clone(),
+                    task.line,
+                    markdown::task_words(&task.text),
+                )
+            })
+            .take(30)
+            .collect()
+    }
+
+    /// The conversations with a message that cites the open note: the conversation's id and name.
+    fn chats_citing_note(&self) -> Vec<(String, String)> {
+        let Some(id) = &self.selected else {
+            return Vec::new();
+        };
+        self.chat_cited
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|chat| {
+                let found = self.chats.iter().find(|have| have.id == *chat)?;
+                Some((chat.clone(), self.chat_name(found)))
+            })
+            .collect()
+    }
+
+    /// A heading with a count, and a button for each task, that opens the Tasks tab on it.
+    fn task_section(
+        &self,
+        heading: &str,
+        tasks: &[(String, usize, String)],
+    ) -> Element<'static, Message> {
+        let ink = self.ink();
+        let mut list = column![
+            row![
+                text(heading.to_uppercase())
+                    .size(11)
+                    .color(ink.muted)
+                    .width(Fill),
+                text(tasks.len().to_string()).size(11).color(ink.muted),
+            ]
+            .padding([0, 8])
+        ]
+        .spacing(2)
+        .width(Fill);
+        for (id, line, words) in tasks {
+            list = list.push(
+                button(text(words.clone()).size(14).width(Fill))
+                    .width(Fill)
+                    .padding([7, 10])
+                    .on_press(Message::Chain(vec![
+                        Message::ShowTaskMode(TaskMode::List),
+                        Message::PickTaskRow {
+                            id: id.clone(),
+                            line: *line,
+                        },
+                    ]))
+                    .style(list_row(false)),
+            );
+        }
+        list.into()
+    }
+
+    /// A heading with a count, and a button for each conversation that cites the note.
+    fn chat_section(&self, chats: &[(String, String)]) -> Element<'static, Message> {
+        let ink = self.ink();
+        let mut list = column![
+            row![
+                text("CHATS THAT CITE THIS NOTE")
+                    .size(11)
+                    .color(ink.muted)
+                    .width(Fill),
+                text(chats.len().to_string()).size(11).color(ink.muted),
+            ]
+            .padding([0, 8])
+        ]
+        .spacing(2)
+        .width(Fill);
+        for (id, name) in chats {
+            list = list.push(
+                button(text(name.clone()).size(14).width(Fill))
+                    .width(Fill)
+                    .padding([7, 10])
+                    .on_press(Message::SelectChat(id.clone()))
+                    .style(list_row(false)),
+            );
+        }
+        list.into()
     }
 
     /// A small heading with a count, and one button per note under it.
@@ -13581,6 +13900,8 @@ impl App {
         self.task_rename = None;
         self.task_rename_text.clear();
         self.chat_last.clear();
+        self.chat_cited.clear();
+        self.chat_texts.clear();
         self.chat_count.clear();
         self.seen_count.clear();
         self.chat_query.clear();
@@ -20205,6 +20526,112 @@ mod app_tests {
     }
 
     #[test]
+    fn a_chat_message_can_become_a_task_or_a_quotation_in_the_open_note() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("message-actions");
+        // A task, in the words as they were, with no day read out of them.
+        let _ = app.update(Message::TaskFromChat(
+            "ship the draft tomorrow\nand a second line".to_owned(),
+        ));
+        settle(&mut app);
+        assert_eq!(app.tasks.len(), 1);
+        assert!(app.tasks[0].text.contains("ship the draft tomorrow"));
+        assert!(app.tasks[0].due.is_none(), "{:?}", app.tasks[0].due);
+        assert!(
+            app.task_draft.is_empty(),
+            "the task field was left as it was"
+        );
+        // Nothing to make a task of.
+        let _ = app.update(Message::TaskFromChat("   \n ".to_owned()));
+        settle(&mut app);
+        assert_eq!(app.tasks.len(), 1);
+        // A quotation at the caret of the open note, a line of its own.
+        let (id, _) = write_snapshot(&dir, None, "Draft", "first line").expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        app.show_note(&id);
+        app.body.place_byte(10);
+        let _ = app.update(Message::QuoteIntoNote("said this\nand that".to_owned()));
+        assert_eq!(app.body.text(), "first line\n> said this\n> and that\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_note_panel_gathers_its_tasks_and_chats_and_the_palette_finds_across_the_tabs() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("related");
+        let note = "ab".repeat(32);
+        app.selected = Some(note.clone());
+        app.catalog = vec![summary(&note, &["Legendarium/Stories"])];
+        app.tasks = vec![
+            task_row(&note, 3, false, "fix the ending"),
+            task_row(&note, 4, true, "done thing"),
+            task_row(
+                "other",
+                1,
+                false,
+                &format!("read it again [[{note}|Draft]]"),
+            ),
+            task_row("other", 2, false, "unrelated"),
+        ];
+        let words = |found: Vec<(String, usize, String)>| -> Vec<String> {
+            found.into_iter().map(|(_, _, words)| words).collect()
+        };
+        assert_eq!(
+            words(app.tasks_in_note()),
+            ["fix the ending"],
+            "open ones only"
+        );
+        assert_eq!(words(app.tasks_citing_note()), ["read it again"]);
+        // The chats with a message that cites it, by the name this computer gives them.
+        app.chats = vec![ambient_cli::ConversationSummary {
+            id: "c1".to_owned(),
+            label: "Maya".to_owned(),
+            other: String::new(),
+            members: 2,
+            started: true,
+            others: Vec::new(),
+        }];
+        app.chat_cited
+            .insert(note.clone(), vec!["c1".to_owned(), "gone".to_owned()]);
+        app.chat_texts.insert(
+            "c1".to_owned(),
+            vec!["did you see the lantern scene".to_owned()],
+        );
+        assert_eq!(
+            app.chats_citing_note(),
+            [("c1".to_owned(), "Maya".to_owned())]
+        );
+        drop(app.view());
+        let _ = app.update(Message::ToggleProps);
+        drop(app.view());
+        // A group in view says how many open tasks are in it, and goes to them.
+        // Only the task written in a note of the group counts, not one that cites it.
+        assert_eq!(app.open_tasks_in_group("legendarium"), 1);
+        assert_eq!(app.open_tasks_in_group("legendarium/stories"), 1);
+        assert_eq!(app.open_tasks_in_group("elsewhere"), 0);
+        // One search: a task by its words, a group by its path, a chat by what was said in it.
+        app.palette = Some("ending".to_owned());
+        let hints: Vec<String> = app.palette_rows().into_iter().map(|row| row.hint).collect();
+        assert!(
+            hints.iter().any(|hint| hint.starts_with("Task")),
+            "{hints:?}"
+        );
+        app.palette = Some("legend".to_owned());
+        let hints: Vec<String> = app.palette_rows().into_iter().map(|row| row.hint).collect();
+        assert!(hints.iter().any(|hint| hint == "Group"), "{hints:?}");
+        app.palette = Some("lantern".to_owned());
+        let hints: Vec<String> = app.palette_rows().into_iter().map(|row| row.hint).collect();
+        assert!(
+            hints.iter().any(|hint| hint == "Chat · said there"),
+            "{hints:?}"
+        );
+        app.palette = Some("maya".to_owned());
+        let hints: Vec<String> = app.palette_rows().into_iter().map(|row| row.hint).collect();
+        assert!(hints.iter().any(|hint| hint == "Chat"), "{hints:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_group_has_its_own_hidden_note_and_the_group_links_through_it() {
         let _turn = one_at_a_time();
         let dir = folder("group-note");
@@ -22659,7 +23086,11 @@ mod app_tests {
             .is_empty()
         );
         // A message, and the writing with and without words selected.
-        assert_eq!(labels(&mut app, Target::Bubble("hi".to_owned())), ["Copy"]);
+        assert_eq!(
+            labels(&mut app, Target::Bubble("hi".to_owned())),
+            ["Copy", "Make a task"],
+            "no note is open to add it to"
+        );
         app.body.load("some words here");
         app.body.place_byte(3);
         let plain = labels(&mut app, Target::Editor);

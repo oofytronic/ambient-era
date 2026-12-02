@@ -212,6 +212,13 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
 
+## Between the tabs, what is not done
+
+- **The palette finds a conversation, not the message in it.** A hit in what was said opens the chat at the latest message. Only the newest 400 messages of each conversation are searched, and they are held in memory.
+- **A task cannot be sent to a chat,** and a task's panel does not list the chats about its note. A chat message makes a task or a quotation, but not a link to a group.
+- **A group's page is its notes, its note, and a count of tasks.** The notes that link to it are there. The chats that cite its notes are not.
+- **The calendar does not show notes.** A daily note or a note written on a day is not on the day.
+
 ## Calendar, what is not done
 
 - **A block is not a length.** A task is drawn 30 minutes and a habit 20 from the time it is due, since neither has an end. They are not resized or dragged.

@@ -77,6 +77,10 @@ pub(super) struct ChatRow {
     pub preview: String,
     pub time: String,
     pub count: usize,
+    /// The notes its messages cite, by id, once each.
+    pub cited: Vec<String>,
+    /// What was said, newest last and capped, for the palette to search.
+    pub texts: Vec<String>,
 }
 
 pub(super) enum Job {
@@ -468,6 +472,9 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
 }
 
 /// Conversation list. The caller holds the chat lock.
+/// How many of the newest messages of each conversation the palette can search.
+const CHAT_SEARCH: usize = 400;
+
 pub(super) fn inbox_of(dir: &Path) -> Vec<ChatRow> {
     let Ok(chats) = ambient_cli::list_conversations(dir) else {
         return Vec::new();
@@ -486,6 +493,19 @@ pub(super) fn inbox_of(dir: &Path) -> Vec<ChatRow> {
                     (super::chat_preview(&last.text), when.time)
                 },
             );
+            let mut cited: Vec<String> = Vec::new();
+            for note in messages.iter().filter_map(|line| line.cite.as_ref()) {
+                if !cited.contains(note) {
+                    cited.push(note.clone());
+                }
+            }
+            let from = messages.len().saturating_sub(CHAT_SEARCH);
+            let texts = messages
+                .get(from..)
+                .unwrap_or(&[])
+                .iter()
+                .map(|line| line.text.clone())
+                .collect();
             ChatRow {
                 id: chat.id,
                 label: chat.label,
@@ -496,6 +516,8 @@ pub(super) fn inbox_of(dir: &Path) -> Vec<ChatRow> {
                 preview,
                 time,
                 count,
+                cited,
+                texts,
             }
         })
         .collect()
