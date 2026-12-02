@@ -196,6 +196,11 @@ impl App {
                 "",
                 in_view(Message::ExportGroup(export::Kind::Page)),
             ),
+            item(
+                "View group note",
+                "Its links and notes",
+                Message::ViewGroupNote(tag.to_owned()),
+            ),
             after(item(
                 "Rename or merge",
                 "Every note in it",

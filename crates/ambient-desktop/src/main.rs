@@ -435,6 +435,8 @@ struct App {
     graph_edges: Vec<(String, String)>,
     /// Links from notes to groups: every one for the graph, the open note's, and by group.
     group_edges: Vec<(String, String)>,
+    group_out: Vec<(String, String)>,
+    group_pairs: Vec<(String, String)>,
     group_links_to: Vec<(String, String)>,
     group_backlinks: Vec<(String, Vec<(String, String)>)>,
     /// The graph is shown in place of the note.
@@ -554,6 +556,8 @@ enum Message {
     StartGroupLink,
     /// Look at one group in the notes list.
     OpenGroup(String),
+    /// Open a group's own note, made the first time, by the group's path.
+    ViewGroupNote(String),
     CompleteVersion {
         id: String,
         version: String,
@@ -1547,6 +1551,8 @@ impl App {
             links_to: Vec::new(),
             graph_edges: Vec::new(),
             group_edges: Vec::new(),
+            group_out: Vec::new(),
+            group_pairs: Vec::new(),
             group_links_to: Vec::new(),
             group_backlinks: Vec::new(),
             graph_open: false,
@@ -1758,7 +1764,8 @@ impl App {
                 iced::widget::operation::focus(iced::widget::Id::new("note-title"))
             }
             Message::TitleChanged(title) => {
-                if title != self.title_text {
+                // A group's note is named by its group, and what names it is not for editing.
+                if title != self.title_text && group_note_key(&self.title_text).is_none() {
                     self.revise(Burst::Type, |app| {
                         app.title_text = title;
                         true
@@ -2045,6 +2052,7 @@ impl App {
                 }
                 Task::none()
             }
+            Message::ViewGroupNote(path) => self.view_group_note(&path),
             Message::OpenGroup(key) => {
                 self.open_group(&key);
                 Task::none()
@@ -4337,6 +4345,12 @@ impl App {
             block = block.push(text(empty).size(13).color(ink.muted));
         }
         let list = self.list_rows();
+        if let Some(tag) = &self.tag {
+            block = block.push(ghost_label(
+                "View the group's note",
+                Message::ViewGroupNote(tag.clone()),
+            ));
+        }
         if let Some(from) = self
             .tag
             .as_ref()
@@ -7430,14 +7444,21 @@ impl App {
     /// A note's bar: its title, its tags and link, the notes that link to and from it, and the
     /// button for writing with nothing else in view.
     fn note_bar(&self) -> Element<'_, Message> {
-        let title = text_input("Title", &self.title_text)
-            .id(iced::widget::Id::new("note-title"))
-            .on_input(Message::TitleChanged)
-            .on_submit(Message::TitleSubmit)
-            .font(serif())
-            .size(26)
-            .padding([2.0, 0.0])
-            .style(title_style);
+        let title: Element<'_, Message> = match group_note_key(&self.title_text) {
+            Some(key) => text(format!("# {}", self.group_display(key)))
+                .font(serif())
+                .size(26)
+                .into(),
+            None => text_input("Title", &self.title_text)
+                .id(iced::widget::Id::new("note-title"))
+                .on_input(Message::TitleChanged)
+                .on_submit(Message::TitleSubmit)
+                .font(serif())
+                .size(26)
+                .padding([2.0, 0.0])
+                .style(title_style)
+                .into(),
+        };
         // What goes at the end of the title: the links, and the button for writing alone.
         let mut tail = row![].spacing(12).align_y(iced::Alignment::Center);
         if let Some(line) = self.link_counts() {
@@ -8663,7 +8684,13 @@ impl App {
         let Some(data) = self.graph.clone() else {
             return space().into();
         };
-        let (dots, lines) = (data.nodes.len(), data.edges.len() + data.group_edges.len());
+        let (dots, lines) = (
+            data.nodes.len(),
+            data.edges.len()
+                + data.group_edges.len()
+                + data.from_groups.len()
+                + data.group_pairs.len(),
+        );
         let summary = format!(
             "{dots} {} · {lines} {}",
             if dots == 1 { "note" } else { "notes" },
@@ -9333,6 +9360,8 @@ impl App {
         self.links_to = side.links_to;
         self.graph_edges = side.edges;
         self.group_edges = side.group_edges;
+        self.group_out = side.group_out;
+        self.group_pairs = side.group_pairs;
         self.group_links_to = side.group_links_to;
         self.group_backlinks = side.group_backlinks;
         self.cached_backlinks = side.backlinks;
@@ -9380,7 +9409,11 @@ impl App {
         self.graph = Some(Arc::new(build_graph_linked(
             shown,
             &self.graph_edges,
-            &self.group_edges,
+            &GroupLinks {
+                to_group: &self.group_edges,
+                from_group: &self.group_out,
+                between: &self.group_pairs,
+            },
             aspect,
         )));
     }
@@ -9681,6 +9714,41 @@ impl App {
         seen.into_values().collect()
     }
 
+    /// A group's own note, in the editor. It is made the first time it is asked for, and is not in
+    /// the list of notes. What is written in it, and what it links to, is the group's.
+    fn view_group_note(&mut self, path: &str) -> Task<Message> {
+        let key = group_key(&tag_path(path));
+        if !self
+            .group_paths()
+            .iter()
+            .any(|have| group_key(&tag_path(have)) == key)
+        {
+            self.say("No group with that name.");
+            return Task::none();
+        }
+        self.screen = Screen::Notes;
+        self.sheet = Sheet::None;
+        self.graph_open = false;
+        self.graph = None;
+        self.deleted_open = false;
+        self.history_open = false;
+        let title = group_note_title(&key);
+        let held = self
+            .catalog
+            .iter()
+            .find(|note| note.title == title && !note.conflict)
+            .map(|note| note.id.clone());
+        if let Some(id) = held {
+            self.show_note(&id);
+            return focus_named("note-body");
+        }
+        self.clear_editor();
+        self.title_text = title;
+        self.load_sealed("");
+        let follow = self.start_save(true);
+        Task::batch([follow, focus_named("note-body")])
+    }
+
     /// Show one group in the notes list, from a link to it.
     fn open_group(&mut self, key: &str) {
         if !self
@@ -9859,6 +9927,7 @@ impl App {
             .iter()
             .filter(|note| {
                 !groups_only
+                    && !is_foundation_note(note)
                     && !note.title.is_empty()
                     && (needle.is_empty() || note.title.to_lowercase().contains(&needle))
                     && self.selected.as_deref() != Some(note.id.as_str())
@@ -10997,16 +11066,22 @@ impl App {
                 page = page.push(space().height(FOCUS_TOP));
             } else if self.compact() {
                 // A wide window has these in the bar over the page. A narrow one has no bar.
-                page = page.push(
-                    text_input("Title", &self.title_text)
+                page = page.push(match group_note_key(&self.title_text) {
+                    Some(key) => Element::from(
+                        text(format!("# {}", self.group_display(key)))
+                            .font(serif())
+                            .size(32),
+                    ),
+                    None => text_input("Title", &self.title_text)
                         .id(iced::widget::Id::new("note-title"))
                         .on_input(Message::TitleChanged)
                         .on_submit(Message::TitleSubmit)
                         .font(serif())
                         .size(32)
                         .padding([2.0, 0.0])
-                        .style(title_style),
-                );
+                        .style(title_style)
+                        .into(),
+                });
                 page = page.push(self.tag_chips());
                 if let Some(line) = self.link_counts() {
                     page = page.push(line);
@@ -12915,6 +12990,7 @@ impl App {
                 writes.push((id, title, sealed));
             }
         }
+        self.rename_group_notes(&from, &to, &mut writes);
         self.move_local_group(&from, &to);
         self.rename = None;
         self.say(&if skipped == 0 {
@@ -12936,6 +13012,47 @@ impl App {
             }
         }
         self.apply_notes(writes)
+    }
+
+    /// The notes of the group renamed, and of the groups inside it, are named by their group, so
+    /// they take its new name. A note of a group that already has one is left beside it.
+    fn rename_group_notes(
+        &mut self,
+        from: &str,
+        to: &str,
+        writes: &mut Vec<(String, String, String)>,
+    ) {
+        let target = group_key(&tag_path(to));
+        let held: Vec<(String, String)> = self
+            .catalog
+            .iter()
+            .filter(|note| is_group_note(note))
+            .filter_map(|note| {
+                let key = group_note_key(&note.title)?;
+                let rest = if key == from {
+                    ""
+                } else {
+                    key.strip_prefix(from)?.strip_prefix('/')?
+                };
+                let new = if rest.is_empty() {
+                    target.clone()
+                } else {
+                    format!("{target}/{rest}")
+                };
+                Some((note.id.clone(), group_note_title(&new)))
+            })
+            .collect();
+        for (id, title) in held {
+            if self.catalog.iter().any(|note| note.title == title) {
+                continue;
+            }
+            let Some((body, conflict, _)) = self.task_source(&id) else {
+                continue;
+            };
+            if !conflict {
+                writes.push((id, title, body));
+            }
+        }
     }
 
     /// The things this computer keeps about a group by its key follow it to the new name: the
@@ -15167,6 +15284,10 @@ struct GraphData {
     edges: Vec<(usize, usize)>,
     /// A note linked to a group: the dot and the circle, as indexes into `nodes` and `groups`.
     group_edges: Vec<(usize, usize)>,
+    /// A group linked to a note: the circle and the dot.
+    from_groups: Vec<(usize, usize)>,
+    /// A group linked to a group: two circles.
+    group_pairs: Vec<(usize, usize)>,
     /// The box that holds every circle: left, top, right, bottom.
     bounds: (f32, f32, f32, f32),
     /// The width over the height of the canvas the groups were packed for.
@@ -15184,7 +15305,16 @@ const GROUP_GAP: f32 = 60.0;
 /// notes give the same picture.
 #[cfg(test)]
 fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32) -> GraphData {
-    build_graph_linked(catalog, links, &[], aspect)
+    build_graph_linked(catalog, links, &GroupLinks::default(), aspect)
+}
+
+/// The links that have a group at one end, by the note's id and the group's key. From a note to a
+/// group, from a group to a note, and from a group to a group.
+#[derive(Default)]
+struct GroupLinks<'a> {
+    to_group: &'a [(String, String)],
+    from_group: &'a [(String, String)],
+    between: &'a [(String, String)],
 }
 
 /// The same, with the links from notes to groups: a note's id and a group's key. A link to a group
@@ -15192,7 +15322,7 @@ fn build_graph(catalog: &[NoteSummary], links: &[(String, String)], aspect: f32)
 fn build_graph_linked(
     catalog: &[NoteSummary],
     links: &[(String, String)],
-    group_links: &[(String, String)],
+    group_links: &GroupLinks<'_>,
     aspect: f32,
 ) -> GraphData {
     let notes: Vec<&NoteSummary> = catalog
@@ -15283,32 +15413,54 @@ fn build_graph_linked(
         })
         .collect();
     let bounds = graph_bounds(&groups);
-    let group_edges = graph_group_edges(&notes, &groups, group_links);
+    let (group_edges, from_groups, group_pairs) = graph_group_edges(&notes, &groups, group_links);
     GraphData {
         nodes: dots,
         groups,
         edges,
         group_edges,
+        from_groups,
+        group_pairs,
         bounds,
         aspect,
     }
 }
 
-/// A link from a note to a group keeps the two groups near, the way a link between notes does.
+/// A link with a group at one end keeps the two groups near, the way a link between notes does.
 fn join_linked_groups(
     between: &mut [Vec<u32>],
     notes: &[&NoteSummary],
     group_of: &[usize],
     keys: &[String],
-    group_links: &[(String, String)],
+    group_links: &GroupLinks<'_>,
 ) {
-    for (id, key) in group_links {
-        let top = key.split('/').next().unwrap_or("");
-        let from = notes
+    let of_note = |id: &str| {
+        notes
             .iter()
-            .position(|note| note.id == *id)
-            .and_then(|note| group_of.get(note).copied());
-        let to = keys.iter().position(|have| have == top);
+            .position(|note| note.id == id)
+            .and_then(|note| group_of.get(note).copied())
+    };
+    let of_key = |key: &str| {
+        let top = key.split('/').next().unwrap_or("");
+        keys.iter().position(|have| have == top)
+    };
+    let pairs = group_links
+        .to_group
+        .iter()
+        .map(|(id, key)| (of_note(id), of_key(key)))
+        .chain(
+            group_links
+                .from_group
+                .iter()
+                .map(|(key, id)| (of_key(key), of_note(id))),
+        )
+        .chain(
+            group_links
+                .between
+                .iter()
+                .map(|(from, to)| (of_key(from), of_key(to))),
+        );
+    for (from, to) in pairs {
         if let (Some(a), Some(b)) = (from, to)
             && a != b
         {
@@ -15322,20 +15474,39 @@ fn join_linked_groups(
     }
 }
 
-/// Each link to a group that is in the picture: the dot, and the circle it goes to.
+/// Indexes of the dots and circles that links with a group at one end join: dot and circle,
+/// circle and dot, and circle and circle.
+type GroupEdges = (
+    Vec<(usize, usize)>,
+    Vec<(usize, usize)>,
+    Vec<(usize, usize)>,
+);
+
+/// Each link with a group at one end that is in the picture, as dot and circle, circle and dot,
+/// and circle and circle.
 fn graph_group_edges(
     notes: &[&NoteSummary],
     groups: &[GraphGroup],
-    group_links: &[(String, String)],
-) -> Vec<(usize, usize)> {
-    group_links
+    group_links: &GroupLinks<'_>,
+) -> GroupEdges {
+    let dot = |id: &str| notes.iter().position(|note| note.id == id);
+    let circle = |key: &str| groups.iter().position(|group| group.key == key);
+    let to_group = group_links
+        .to_group
         .iter()
-        .filter_map(|(id, key)| {
-            let dot = notes.iter().position(|note| note.id == *id)?;
-            let circle = groups.iter().position(|group| group.key == *key)?;
-            Some((dot, circle))
-        })
-        .collect()
+        .filter_map(|(id, key)| Some((dot(id)?, circle(key)?)))
+        .collect();
+    let from_groups = group_links
+        .from_group
+        .iter()
+        .filter_map(|(key, id)| Some((circle(key)?, dot(id)?)))
+        .collect();
+    let between = group_links
+        .between
+        .iter()
+        .filter_map(|(from, to)| Some((circle(from)?, circle(to)?)))
+        .collect();
+    (to_group, from_groups, between)
 }
 
 /// The box that holds every circle: left, top, right, bottom.
@@ -15809,8 +15980,52 @@ impl GraphView {
         iced::Point::new(ox + x * scale, oy + y * scale)
     }
 
-    /// A note linked to a group: a line from the dot to the edge of the circle, dashed so it is
-    /// not mistaken for a link to a note. One to the group the dot is already in is not drawn.
+    /// A dashed line, so it is not mistaken for a link between notes.
+    fn dashed(
+        &self,
+        frame: &mut canvas::Frame,
+        area: iced::Rectangle,
+        ink: &Ink,
+        ends: ((f32, f32), (f32, f32)),
+        touches: bool,
+    ) {
+        let line = canvas::Path::line(
+            self.spot(ends.0.0, ends.0.1, area),
+            self.spot(ends.1.0, ends.1.1, area),
+        );
+        frame.stroke(
+            &line,
+            canvas::Stroke {
+                line_dash: canvas::LineDash {
+                    segments: &[6.0, 4.0],
+                    offset: 0,
+                },
+                ..canvas::Stroke::default()
+                    .with_width(if touches { 2.0 } else { 1.2 })
+                    .with_color(Color {
+                        a: if touches { 0.95 } else { 0.5 },
+                        ..ink.text
+                    })
+            },
+        );
+    }
+
+    /// Where a line from a point toward a circle meets the circle, or nothing when the point is
+    /// inside it.
+    fn circle_edge(point: (f32, f32), circle: &GraphGroup) -> Option<(f32, f32)> {
+        let (dx, dy) = (point.0 - circle.x, point.1 - circle.y);
+        let far = dx.hypot(dy);
+        (far > circle.r).then(|| {
+            (
+                circle.x + dx / far * circle.r,
+                circle.y + dy / far * circle.r,
+            )
+        })
+    }
+
+    /// The links that have a group at one end: a note to a group, a group to a note, and a group
+    /// to a group. A line meets a circle at its edge, and none is drawn to a circle that holds the
+    /// other end.
     fn draw_group_links(
         &self,
         frame: &mut canvas::Frame,
@@ -15819,40 +16034,39 @@ impl GraphView {
         mine: Option<usize>,
         over: Option<usize>,
     ) {
+        let (nodes, groups) = (&self.data.nodes, &self.data.groups);
         for &(from, to) in &self.data.group_edges {
-            let (Some(dot), Some(circle)) = (self.data.nodes.get(from), self.data.groups.get(to))
-            else {
+            let (Some(dot), Some(circle)) = (nodes.get(from), groups.get(to)) else {
                 continue;
             };
-            let (dx, dy) = (dot.x - circle.x, dot.y - circle.y);
-            let far = dx.hypot(dy);
-            if far <= circle.r {
+            if let Some(edge) = Self::circle_edge((dot.x, dot.y), circle) {
+                let touches = mine == Some(from) || over == Some(from);
+                self.dashed(frame, area, ink, ((dot.x, dot.y), edge), touches);
+            }
+        }
+        for &(from, to) in &self.data.from_groups {
+            let (Some(circle), Some(dot)) = (groups.get(from), nodes.get(to)) else {
+                continue;
+            };
+            if let Some(edge) = Self::circle_edge((dot.x, dot.y), circle) {
+                let touches = mine == Some(to) || over == Some(to);
+                self.dashed(frame, area, ink, (edge, (dot.x, dot.y)), touches);
+            }
+        }
+        for &(from, to) in &self.data.group_pairs {
+            let (Some(a), Some(b)) = (groups.get(from), groups.get(to)) else {
+                continue;
+            };
+            // One inside the other is already a link by the picture.
+            if (a.x - b.x).hypot(a.y - b.y) + a.r.min(b.r) <= a.r.max(b.r) {
                 continue;
             }
-            let edge = (
-                circle.x + dx / far * circle.r,
-                circle.y + dy / far * circle.r,
-            );
-            let touches = mine == Some(from) || over == Some(from);
-            let line = canvas::Path::line(
-                self.spot(dot.x, dot.y, area),
-                self.spot(edge.0, edge.1, area),
-            );
-            frame.stroke(
-                &line,
-                canvas::Stroke {
-                    line_dash: canvas::LineDash {
-                        segments: &[6.0, 4.0],
-                        offset: 0,
-                    },
-                    ..canvas::Stroke::default()
-                        .with_width(if touches { 2.0 } else { 1.2 })
-                        .with_color(Color {
-                            a: if touches { 0.95 } else { 0.5 },
-                            ..ink.text
-                        })
-                },
-            );
+            if let (Some(left), Some(right)) = (
+                Self::circle_edge((b.x, b.y), a),
+                Self::circle_edge((a.x, a.y), b),
+            ) {
+                self.dashed(frame, area, ink, (left, right), false);
+            }
         }
     }
 
@@ -16169,15 +16383,35 @@ fn is_habits_note(note: &NoteSummary) -> bool {
     note.title == HABITS_NOTE && !note.conflict
 }
 
+/// A group's own note starts its title with this and has the group's key after it. It holds what
+/// links from the group, and whatever else is written about it. It is not in the list, the
+/// groups, the graph, or the palette, and is opened from the group.
+const GROUP_NOTE_PREFIX: &str = "#:";
+
+fn group_note_title(key: &str) -> String {
+    format!("{GROUP_NOTE_PREFIX}{key}")
+}
+
+/// The group a note is the note of, by its key.
+fn group_note_key(title: &str) -> Option<&str> {
+    title
+        .strip_prefix(GROUP_NOTE_PREFIX)
+        .filter(|key| !key.is_empty())
+}
+
+fn is_group_note(note: &NoteSummary) -> bool {
+    group_note_key(&note.title).is_some() && !note.conflict
+}
+
 /// Close a card, then do something.
 fn chain_edit(first: Message, then: Message) -> Message {
     Message::Chain(vec![first, then])
 }
 
-/// A note the app keeps for a tab: the Tasks note and the Habits note. They are not in the list
+/// A note the app keeps for a tab or a group: the Tasks note, the Habits note, and each group's own note. They are not in the list
 /// of notes, the groups, the graph, or the palette. Each is opened from its own tab.
 fn is_foundation_note(note: &NoteSummary) -> bool {
-    is_tasks_note(note) || is_habits_note(note)
+    is_tasks_note(note) || is_habits_note(note) || is_group_note(note)
 }
 
 fn card_style(theme: &Theme) -> container::Style {
@@ -19764,7 +19998,15 @@ mod app_tests {
             summary("story", &["short-stories"]),
             summary("chapter", &["Legendarium/Stories/Epic 1/Book 1"]),
         ];
-        let graph = super::build_graph_linked(&catalog, &[], &done.group_edges, 1.5);
+        let graph = super::build_graph_linked(
+            &catalog,
+            &[],
+            &super::GroupLinks {
+                to_group: &done.group_edges,
+                ..super::GroupLinks::default()
+            },
+            1.5,
+        );
         assert_eq!(graph.group_edges.len(), 1);
         let (dot, circle) = graph.group_edges[0];
         assert_eq!(graph.nodes[dot].id, "story");
@@ -19857,6 +20099,162 @@ mod app_tests {
         let _ = app.update(Message::RemoveRef(id_b));
         assert_eq!(app.refs, ["#Legendarium/Stories"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_has_its_own_hidden_note_and_the_group_links_through_it() {
+        let _turn = one_at_a_time();
+        let dir = folder("group-note");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = tests_support::take_writes();
+        // A group needs a note in it to be one. Asking for the note of one that is not says so.
+        let _ = app.update(Message::ViewGroupNote("Nowhere".to_owned()));
+        assert!(app.title_text.is_empty());
+        let _ = write_snapshot(
+            &dir,
+            None,
+            "Chapter",
+            &ambient_cli::join_note_tags("words", &["Legendarium/Stories".to_owned()]),
+        )
+        .expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        // The first time makes it, with the group's key for a name, and it is being written.
+        let _ = tests_support::take_writes();
+        let _ = app.update(Message::ViewGroupNote("Legendarium/Stories".to_owned()));
+        assert_eq!(app.title_text, "#:legendarium/stories");
+        assert!(app.saving, "it is being written");
+        // What the save would have written.
+        let _ = write_snapshot(&dir, None, "#:legendarium/stories", "").expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let note = app
+            .catalog
+            .iter()
+            .find(|note| note.title == "#:legendarium/stories")
+            .expect("the group's note");
+        let note_id = note.id.clone();
+        // It is in none of the places notes are listed.
+        assert!(super::is_group_note(note));
+        assert!(app.notes.iter().all(|shown| shown.id != note_id));
+        assert!(
+            super::build_graph(&app.catalog, &[], 1.5)
+                .nodes
+                .iter()
+                .all(|node| node.id != note_id)
+        );
+        // Its name is not for editing.
+        let _ = app.update(Message::TitleChanged("Mine".to_owned()));
+        assert_eq!(app.title_text, "#:legendarium/stories");
+        drop(app.view());
+        // Asking again opens the one that is there and makes no second.
+        let _ = app.update(Message::NewNote);
+        let _ = tests_support::take_writes();
+        let _ = app.update(Message::ViewGroupNote("legendarium/stories".to_owned()));
+        assert_eq!(app.selected.as_deref(), Some(note_id.as_str()));
+        assert!(tests_support::take_writes().is_empty());
+        // Renaming the group renames its note, so it stays the group's.
+        app.rename = Some((
+            "legendarium/stories".to_owned(),
+            "Legendarium/Tales".to_owned(),
+        ));
+        let _ = tests_support::take_writes();
+        let _ = app.update(Message::RenameSave);
+        let writes = tests_support::take_writes();
+        assert!(
+            writes.iter().any(|(id, title, _)| {
+                id.as_deref() == Some(note_id.as_str()) && title == "#:legendarium/tales"
+            }),
+            "{writes:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_links_to_a_note_and_to_other_groups_through_its_note() {
+        use super::lane::{NoteFile, OpenSnap, compute};
+        let (own, chapter) = ("ab".repeat(32), "cd".repeat(32));
+        // What it links to is what the group links to, to a note and to another group.
+        let body = ambient_cli::join_note_meta(
+            "",
+            &[],
+            "",
+            &[
+                chapter.clone(),
+                "#Legendarium".to_owned(),
+                "#short-stories".to_owned(),
+            ],
+        );
+        let files = [
+            NoteFile {
+                id: own.clone(),
+                title: "#:legendarium/stories".to_owned(),
+                body,
+            },
+            NoteFile {
+                id: chapter.clone(),
+                title: "Chapter".to_owned(),
+                body: "words".to_owned(),
+            },
+        ];
+        let open = OpenSnap {
+            selected: Some(own.clone()),
+            title: "#:legendarium/stories".to_owned(),
+            stored: files[0].body.clone(),
+            unsaved: Vec::new(),
+        };
+        let done = compute(&files, &open);
+        assert_eq!(
+            done.group_out,
+            [("legendarium/stories".to_owned(), chapter.clone())]
+        );
+        assert_eq!(
+            done.group_pairs,
+            [
+                ("legendarium/stories".to_owned(), "legendarium".to_owned()),
+                ("legendarium/stories".to_owned(), "short-stories".to_owned())
+            ]
+        );
+        assert!(done.edges.is_empty() && done.group_edges.is_empty());
+        assert_eq!(
+            done.links_to,
+            [(chapter.clone(), "Chapter".to_owned())],
+            "its panel"
+        );
+        assert_eq!(done.group_links_to.len(), 2);
+        // The chapter sees the group's note as a note that links to it.
+        let back = OpenSnap {
+            selected: Some(chapter.clone()),
+            title: "Chapter".to_owned(),
+            stored: "words".to_owned(),
+            unsaved: Vec::new(),
+        };
+        let seen = compute(&files, &back).backlinks;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].1, "# legendarium/stories");
+    }
+
+    #[test]
+    fn what_a_group_links_to_is_drawn_in_the_graph() {
+        let _turn = one_at_a_time();
+        // A line from the circle to the dot and from circle to circle.
+        let catalog = vec![
+            summary("x", &["Legendarium/Stories"]),
+            summary("y", &["short-stories"]),
+        ];
+        let graph = super::build_graph_linked(
+            &catalog,
+            &[],
+            &super::GroupLinks {
+                from_group: &[("legendarium/stories".to_owned(), "y".to_owned())],
+                between: &[("legendarium/stories".to_owned(), "short-stories".to_owned())],
+                ..super::GroupLinks::default()
+            },
+            1.5,
+        );
+        assert_eq!(graph.from_groups.len(), 1);
+        assert_eq!(graph.group_pairs.len(), 1);
+        assert_eq!(graph.groups[graph.from_groups[0].0].name, "Stories");
+        assert_eq!(graph.nodes[graph.from_groups[0].1].id, "y");
     }
 
     #[test]
@@ -19993,6 +20391,8 @@ mod app_tests {
                 groups: Vec::new(),
                 edges: Vec::new(),
                 group_edges: Vec::new(),
+                from_groups: Vec::new(),
+                group_pairs: Vec::new(),
                 bounds: graph.bounds,
                 aspect: graph.aspect,
             }),

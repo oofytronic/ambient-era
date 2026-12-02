@@ -53,6 +53,11 @@ pub(super) struct SideDone {
     pub backlinks: Vec<(String, String)>,
     /// Every link from a note to a group, as the note's id and the group's key.
     pub group_edges: Vec<(String, String)>,
+    /// Links that start at a group, by what its own note holds: to a note, as the group's key and
+    /// the note's id.
+    pub group_out: Vec<(String, String)>,
+    /// And to another group, as two keys.
+    pub group_pairs: Vec<(String, String)>,
     /// The groups the open note links to, as key and the path as written.
     pub group_links_to: Vec<(String, String)>,
     /// The notes that link to a group, by the group's key, as id and title: for the group in view.
@@ -318,6 +323,66 @@ fn group_backlinks_of(
     by_group.into_iter().collect()
 }
 
+/// Every link, read from what each note links to. A note links to notes and to groups. A group
+/// links through its own note, which is hidden and is not itself a dot in the graph.
+struct Links {
+    edges: Vec<(String, String)>,
+    group_edges: Vec<(String, String)>,
+    group_out: Vec<(String, String)>,
+    group_pairs: Vec<(String, String)>,
+}
+
+fn push_once(list: &mut Vec<(String, String)>, pair: (String, String)) {
+    if !list.contains(&pair) {
+        list.push(pair);
+    }
+}
+
+fn read_links(rows: &[NoteFile], targets_of: &[Vec<String>]) -> Links {
+    let mut found = Links {
+        edges: Vec::new(),
+        group_edges: Vec::new(),
+        group_out: Vec::new(),
+        group_pairs: Vec::new(),
+    };
+    for (row, targets) in rows.iter().zip(targets_of) {
+        let from_group = super::group_note_key(&row.title);
+        for target in targets {
+            // `#Legendarium/Stories` is a group, not a note.
+            if let Some(path) = target.strip_prefix('#') {
+                let key = super::group_key(&super::tag_path(path));
+                if key.is_empty() {
+                    continue;
+                }
+                match from_group {
+                    Some(from) if from != key => {
+                        push_once(&mut found.group_pairs, (from.to_owned(), key));
+                    }
+                    Some(_) => {}
+                    None => push_once(&mut found.group_edges, (row.id.clone(), key)),
+                }
+                continue;
+            }
+            let Some(other) = rows
+                .iter()
+                .find(|other| same_piece(target, other) && other.id != row.id)
+            else {
+                continue;
+            };
+            // What a group's note links to is a link from the group, and nothing links to a note
+            // that is only a group's.
+            if super::group_note_key(&other.title).is_some() {
+                continue;
+            }
+            match from_group {
+                Some(from) => push_once(&mut found.group_out, (from.to_owned(), other.id.clone())),
+                None => push_once(&mut found.edges, (row.id.clone(), other.id.clone())),
+            }
+        }
+    }
+    found
+}
+
 pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
     let rows = overlay(files, open);
     // What each note links to, read once. The reading pieces and the graph both use it.
@@ -328,32 +393,8 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
             targets_of_note(&prose, &meta.refs)
         })
         .collect();
-    let mut edges: Vec<(String, String)> = Vec::new();
-    let mut group_edges: Vec<(String, String)> = Vec::new();
-    for (row, targets) in rows.iter().zip(&targets_of) {
-        for target in targets {
-            // `#Legendarium/Stories` is a group, not a note.
-            if let Some(path) = target.strip_prefix('#') {
-                let key = super::group_key(&super::tag_path(path));
-                if !key.is_empty()
-                    && !group_edges
-                        .iter()
-                        .any(|(from, to)| *from == row.id && *to == key)
-                {
-                    group_edges.push((row.id.clone(), key));
-                }
-                continue;
-            }
-            if let Some(other) = rows.iter().find(|other| same_piece(target, other))
-                && other.id != row.id
-                && !edges
-                    .iter()
-                    .any(|(from, to)| *from == row.id && *to == other.id)
-            {
-                edges.push((row.id.clone(), other.id.clone()));
-            }
-        }
-    }
+    let found = read_links(&rows, &targets_of);
+    let (edges, group_edges) = (found.edges, found.group_edges);
     let title_of = |id: &str| {
         rows.iter()
             .find(|row| row.id == id)
@@ -370,9 +411,20 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
         .selected
         .as_ref()
         .map(|id| {
-            edges
+            // A group's own note lists what the group links to.
+            let mine = rows
                 .iter()
-                .filter(|(from, _)| from == id)
+                .find(|row| row.id == *id)
+                .and_then(|row| super::group_note_key(&row.title));
+            let from: Vec<&(String, String)> = match mine {
+                Some(key) => found
+                    .group_out
+                    .iter()
+                    .filter(|(from, _)| from == key)
+                    .collect(),
+                None => edges.iter().filter(|(from, _)| from == id).collect(),
+            };
+            from.into_iter()
                 .map(|(_, to)| (to.clone(), title_of(to)))
                 .collect()
         })
@@ -407,6 +459,8 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
         edges,
         backlinks,
         group_edges,
+        group_out: found.group_out,
+        group_pairs: found.group_pairs,
         group_links_to,
         group_backlinks,
         known,
@@ -1069,7 +1123,9 @@ fn backlinks_of(rows: &[NoteFile], open: &OpenSnap) -> Vec<(String, String)> {
             target == id || (!title.is_empty() && target.eq_ignore_ascii_case(&title))
         });
         if hit {
-            let label = if row.title.is_empty() {
+            let label = if let Some(key) = super::group_note_key(&row.title) {
+                format!("# {key}")
+            } else if row.title.is_empty() {
                 "Untitled".to_owned()
             } else {
                 row.title.clone()

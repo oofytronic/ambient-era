@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-02 — every group has its own note, so a group can link to anything
+
+Only a note could be where a link started, and a group has no writing of its own. The owner chose to give each group a note: hidden, opened from the group's menu with View group note, holding the group's links "and other stuff". It is an ordinary note, named `#:` and the group's key, made the first time it is asked for, and kept out of the list, the groups, the graph, and the palette the way the Habits note is. The link field and `[[ ]]` work in it as in any note, so the group can link to a note and to another group, and the graph draws those as dashed lines from the circle, and keeps the groups they join near. Renaming a group renames its note. Nothing on the wire changes and no new record exists: it is a note, so the merge rule is the note's, and it is private the way a group is, since a group is only tags and has nobody to share it with. Not done: two computers that make the note before they sync make two, as with the Habits note.
+
 ## 2026-12-02 — the link field at the top of a note links to notes and groups
 
 The owner expected the field at the top of a note to be where a note or group is picked, as well as `[[`. It now offers the notes and groups that fit what is typed, as chips under the row, and Enter on an exact name links to it. They are kept on a third hidden line at the end of the sealed body, `%%ambient-refs: <note id>, #Group/Path%%`, beside the link and tag lines. Nothing on the wire changes. A reference shows as a chip that opens it, with a cross to remove it, and the panel, the graph, and the backlinks count it as a link. A web address is still the one web link, now just an arrow with the address on hover, so the row keeps its line.
