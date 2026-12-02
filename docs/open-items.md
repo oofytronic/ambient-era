@@ -33,7 +33,7 @@ These are not for an agent to settle.
 
 ## Links, groups, and the graph, not built
 
-- **A link field beside the tags.** The owner liked the idea of adding a link to a note from the top, as a chip with a picker like the tag field. Links are still written as `[[ ]]` in the body. The field would store them on the hidden line like tags, and the panel would read both.
+- **The link field beside the tags** takes a note, a group, or a web address. Typing offers the notes and groups that fit, under the row as chips, and Enter on an exact name links to it. A note or group is kept on a hidden line beside the tags, `%%ambient-refs: <note id>, #Group/Path%%`, in the sealed body, and read like a `[[ ]]` link by the panel, the graph, and the backlinks. A web address is still the note's one web link, shown as an arrow. A group renamed does not rewrite what points at it by name.
 - **Group order does not sync.** Notes in a group are alphabetical, and can be moved by hand with a grip. The hand order is a plain local file, `order`, so a second computer would show alphabetical order. Syncing it needs a place in the log, which is a record with its own merge rule, so it needs an ADR. A group also has no text of its own. A note in two groups is ordered separately in each.
 - **Drag is by the grip only,** and only inside one group. There is no moving a note to another group by dragging, no keyboard way to reorder, and no way to clear a hand order except moving notes back.
 - **The graph.** It lays out once and does not animate, pan, or zoom. Past thirty notes the titles are shown only on hover or for the open note. A click opens a note. There is no filter.

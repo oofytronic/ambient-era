@@ -276,6 +276,17 @@ pub(super) fn files_of(book: &Notebook) -> Vec<NoteFile> {
     files
 }
 
+/// What a note links to: the `[[ ]]` links in its writing, and what it links to from its top.
+fn targets_of_note(prose: &str, refs: &[String]) -> Vec<String> {
+    let mut targets = markdown::chapter_names(prose);
+    for each in refs {
+        if !targets.iter().any(|have| have.eq_ignore_ascii_case(each)) {
+            targets.push(each.clone());
+        }
+    }
+    targets
+}
+
 /// A group a note is in, and every group that holds it, as `#key`: what a link to a group can
 /// resolve.
 fn add_group_keys(row: &NoteFile, known: &mut BTreeSet<String>) {
@@ -313,8 +324,8 @@ pub(super) fn compute(files: &[NoteFile], open: &OpenSnap) -> SideDone {
     let targets_of: Vec<Vec<String>> = rows
         .iter()
         .map(|row| {
-            let (prose, _) = ambient_cli::split_note_tags(&row.body);
-            markdown::chapter_names(&prose)
+            let (prose, meta) = ambient_cli::split_note_meta(&row.body);
+            targets_of_note(&prose, &meta.refs)
         })
         .collect();
     let mut edges: Vec<(String, String)> = Vec::new();
@@ -1053,8 +1064,8 @@ fn backlinks_of(rows: &[NoteFile], open: &OpenSnap) -> Vec<(String, String)> {
         if &row.id == id {
             continue;
         }
-        let (prose, _) = ambient_cli::split_note_tags(&row.body);
-        let hit = markdown::chapter_names(&prose).iter().any(|target| {
+        let (prose, meta) = ambient_cli::split_note_meta(&row.body);
+        let hit = targets_of_note(&prose, &meta.refs).iter().any(|target| {
             target == id || (!title.is_empty() && target.eq_ignore_ascii_case(&title))
         });
         if hit {

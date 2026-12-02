@@ -426,6 +426,8 @@ struct App {
     /// The one address the open note points at, kept in a hidden line beside the tags.
     link: String,
     link_draft: String,
+    /// What the note links to from its top: note ids and `#group` paths.
+    refs: Vec<String>,
     tag_draft: String,
     /// The notes the open note links to, as id and title.
     links_to: Vec<(String, String)>,
@@ -543,6 +545,11 @@ enum Message {
     CompleteLink(String),
     /// Finish an open `[[` as a link to a group, by its path as written.
     CompleteGroupLink(String),
+    /// Link the note to a note or a group from the field at the top: its id, or `#` and the path.
+    AddRef(String),
+    RemoveRef(String),
+    /// Open what a link at the top goes to.
+    OpenRef(String),
     /// Start a link to a group at the caret: `[[#`, and the groups to pick from.
     StartGroupLink,
     /// Look at one group in the notes list.
@@ -1535,6 +1542,7 @@ impl App {
             tags: Vec::new(),
             link: String::new(),
             link_draft: String::new(),
+            refs: Vec::new(),
             tag_draft: String::new(),
             links_to: Vec::new(),
             graph_edges: Vec::new(),
@@ -2018,6 +2026,25 @@ impl App {
             Message::CompleteLink(id) => self.complete_link(&id, None),
             Message::CompleteGroupLink(path) => self.complete_group_link(&path),
             Message::StartGroupLink => self.start_group_link(),
+            Message::AddRef(entry) => {
+                self.add_ref(&entry);
+                Task::none()
+            }
+            Message::RemoveRef(entry) => {
+                let before = self.refs.len();
+                self.refs.retain(|have| !have.eq_ignore_ascii_case(&entry));
+                if self.refs.len() != before {
+                    self.arm_pause();
+                }
+                Task::none()
+            }
+            Message::OpenRef(entry) => {
+                match entry.strip_prefix('#') {
+                    Some(path) => self.open_group(&group_key(&tag_path(path))),
+                    None => self.open_note_link(&entry, None),
+                }
+                Task::none()
+            }
             Message::OpenGroup(key) => {
                 self.open_group(&key);
                 Task::none()
@@ -7152,7 +7179,7 @@ impl App {
                 let prose = prose.replace("{{date}}", &daily_title(today));
                 (
                     title,
-                    ambient_cli::join_note_meta(&prose, &meta.tags, &meta.link),
+                    ambient_cli::join_note_meta(&prose, &meta.tags, &meta.link, &meta.refs),
                 )
             }
         };
@@ -8915,6 +8942,7 @@ impl App {
         self.title_text.clear();
         self.tags.clear();
         self.link.clear();
+        self.refs.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -8936,13 +8964,14 @@ impl App {
     }
 
     fn stored_body(&self) -> String {
-        ambient_cli::join_note_meta(&self.body.text(), &self.tags, &self.link)
+        ambient_cli::join_note_meta(&self.body.text(), &self.tags, &self.link, &self.refs)
     }
 
     fn load_sealed(&mut self, sealed: &str) {
         let (prose, meta) = ambient_cli::split_note_meta(sealed);
         self.tags = meta.tags;
         self.link = meta.link;
+        self.refs = meta.refs;
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load(&prose);
@@ -8965,11 +8994,104 @@ impl App {
         self.arm_pause();
     }
 
-    /// Keep what was typed in the link field, as the note's one link. A bare address gets
-    /// `https://`, and one this window would not open is not kept.
+    /// Notes and groups that fit what is typed in the link field, and are not linked already:
+    /// the entry to keep, and the words to show. Those that start with it come first.
+    fn link_options(&self) -> Vec<(String, String)> {
+        let typed = self
+            .link_draft
+            .trim()
+            .trim_start_matches('#')
+            .to_lowercase();
+        if typed.is_empty() || typed.contains("://") {
+            return Vec::new();
+        }
+        let have = |entry: &str| {
+            self.refs
+                .iter()
+                .any(|each| each.eq_ignore_ascii_case(entry))
+        };
+        let mut found: Vec<(bool, String, String)> = Vec::new();
+        for note in &self.catalog {
+            if is_foundation_note(note)
+                || note.title.is_empty()
+                || self.selected.as_deref() == Some(note.id.as_str())
+                || have(&note.id)
+                || !note.title.to_lowercase().contains(&typed)
+            {
+                continue;
+            }
+            found.push((
+                note.title.to_lowercase().starts_with(&typed),
+                note.id.clone(),
+                note.title.clone(),
+            ));
+        }
+        for path in self.group_paths() {
+            let entry = format!("#{path}");
+            if have(&entry) || !path.to_lowercase().contains(&typed) {
+                continue;
+            }
+            found.push((
+                path.to_lowercase().starts_with(&typed),
+                entry,
+                format!("# {path}"),
+            ));
+        }
+        found.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.2.to_lowercase().cmp(&b.2.to_lowercase()))
+        });
+        found
+            .into_iter()
+            .take(6)
+            .map(|(_, entry, label)| (entry, label))
+            .collect()
+    }
+
+    /// Link the note to a note or a group from the field at the top.
+    fn add_ref(&mut self, entry: &str) {
+        let Some(entry) = ambient_cli::clean_ref(entry) else {
+            return;
+        };
+        if !self
+            .refs
+            .iter()
+            .any(|have| have.eq_ignore_ascii_case(&entry))
+        {
+            self.refs.push(entry);
+            self.arm_pause();
+        }
+        self.link_draft.clear();
+    }
+
+    /// What is typed in the link field and entered. A note's title or a group's path links to it.
+    /// An address is kept as the note's one web link, and a bare one gets `https://`. Words that
+    /// fit just one note or group link to it.
     fn set_link(&mut self) {
         let typed = self.link_draft.trim().to_owned();
         if typed.is_empty() {
+            return;
+        }
+        let options = self.link_options();
+        let exact = options
+            .iter()
+            .find(|(_, label)| {
+                label
+                    .trim_start_matches("# ")
+                    .eq_ignore_ascii_case(typed.trim_start_matches('#').trim())
+            })
+            .cloned();
+        if let Some((entry, _)) = exact {
+            self.add_ref(&entry);
+            return;
+        }
+        let address_like = typed.contains("://") || (typed.contains('.') && !typed.contains(' '));
+        if !address_like {
+            if let [(entry, _)] = options.as_slice() {
+                self.add_ref(entry);
+            } else {
+                self.say("Pick a note or a group from the list, or write an https:// address.");
+            }
             return;
         }
         // Only an address with no scheme at all is given one. `javascript:` and its kind are not.
@@ -8985,6 +9107,50 @@ impl App {
         self.link = address;
         self.link_draft.clear();
         self.arm_pause();
+    }
+
+    /// A link at the top of the note as a chip: its name opens it, and the cross removes it.
+    fn ref_chip(&self, entry: &str) -> Element<'_, Message> {
+        row![
+            hover_label(
+                button(text(self.ref_label(entry)).size(12))
+                    .padding([4, 8])
+                    .on_press(Message::OpenRef(entry.to_owned()))
+                    .style(ghost_style),
+                "Open what this note links to",
+            ),
+            hover_label(
+                button(text("×").size(12))
+                    .padding([4, 6])
+                    .on_press(Message::RemoveRef(entry.to_owned()))
+                    .style(ghost_style),
+                "Remove this link",
+            ),
+        ]
+        .spacing(0)
+        .align_y(iced::Alignment::Center)
+        .into()
+    }
+
+    /// What a link at the top of the note says: a note's title, or `# ` and a group's path.
+    fn ref_label(&self, entry: &str) -> String {
+        match entry.strip_prefix('#') {
+            Some(path) => format!("# {}", path.trim()),
+            None => self
+                .catalog
+                .iter()
+                .find(|note| note.id == entry)
+                .map_or_else(
+                    || "A note that is gone".to_owned(),
+                    |note| {
+                        if note.title.is_empty() {
+                            "Untitled".to_owned()
+                        } else {
+                            note.title.clone()
+                        }
+                    },
+                ),
+        }
     }
 
     fn remove_tag(&mut self, tag: &str) {
@@ -9038,31 +9204,41 @@ impl App {
                 .width(140)
                 .style(field_style),
         );
-        if self.link.is_empty() {
+        for entry in &self.refs {
+            chips = chips.push(self.ref_chip(entry));
+        }
+        chips = chips.push(
+            text_input("Add a link", &self.link_draft)
+                .id(iced::widget::Id::new("note-link"))
+                .on_input(Message::LinkDraft)
+                .on_submit(Message::SetLink)
+                .padding([4, 8])
+                .size(13)
+                // Beside a web link the field is smaller, so the row keeps its line.
+                .width(if self.link.is_empty() { 140 } else { 96 })
+                .style(field_style),
+        );
+        if !self.link.is_empty() {
+            // Only an arrow, with the address when it is pointed at, so the row keeps its line.
             chips = chips.push(
-                text_input("Add a link", &self.link_draft)
-                    .id(iced::widget::Id::new("note-link"))
-                    .on_input(Message::LinkDraft)
-                    .on_submit(Message::SetLink)
-                    .padding([4, 8])
-                    .size(13)
-                    .width(140)
-                    .style(field_style),
+                tooltip(
+                    button(text("↗").size(12))
+                        .padding([4, 8])
+                        .on_press(Message::OpenNoteLink)
+                        .style(ghost_style),
+                    container(text(format!("Open {}", link_host(&self.link))).size(12))
+                        .padding([4, 8])
+                        .style(card_style),
+                    tooltip::Position::Top,
+                )
+                .gap(6),
             );
-        } else {
-            chips = chips.push(hover_label(
-                button(text(format!("↗ {}", link_host(&self.link))).size(12))
-                    .padding([4, 8])
-                    .on_press(Message::OpenNoteLink)
-                    .style(ghost_style),
-                "Open this note's link",
-            ));
             chips = chips.push(hover_label(
                 button(text("×").size(12))
                     .padding([4, 6])
                     .on_press(Message::RemoveLink)
                     .style(ghost_style),
-                "Remove the link",
+                "Remove the web link",
             ));
         }
         // The same two rows whether or not there is anything to offer. The field is in the first,
@@ -9078,6 +9254,18 @@ impl App {
                 button(text(tag.clone()).size(12))
                     .padding([3, 8])
                     .on_press(Message::PickSuggestion(tag))
+                    .style(ghost_style),
+            );
+        }
+        let options = self.link_options();
+        if !options.is_empty() {
+            more = more.push(text("Link to").size(12).color(self.ink().muted));
+        }
+        for (entry, label) in options {
+            more = more.push(
+                button(text(label).size(12))
+                    .padding([3, 8])
+                    .on_press(Message::AddRef(entry))
                     .style(ghost_style),
             );
         }
@@ -12312,6 +12500,7 @@ impl App {
         self.title_text.clear();
         self.tags.clear();
         self.link.clear();
+        self.refs.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -12372,6 +12561,7 @@ impl App {
         self.title_text.clear();
         self.tags.clear();
         self.link.clear();
+        self.refs.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -12721,7 +12911,7 @@ impl App {
             }
             let (prose, meta) = ambient_cli::split_note_meta(&body);
             if let Some(tags) = Self::moved_tags(&meta.tags, &from, &to) {
-                let sealed = ambient_cli::join_note_meta(&prose, &tags, &meta.link);
+                let sealed = ambient_cli::join_note_meta(&prose, &tags, &meta.link, &meta.refs);
                 writes.push((id, title, sealed));
             }
         }
@@ -13147,6 +13337,7 @@ impl App {
         self.title_text.clear();
         self.tags.clear();
         self.link.clear();
+        self.refs.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -19579,6 +19770,93 @@ mod app_tests {
         assert_eq!(graph.nodes[dot].id, "story");
         assert_eq!(graph.groups[circle].name, "Epic 1");
         assert_eq!(graph.groups[circle].depth, 2);
+    }
+
+    #[test]
+    fn the_link_field_at_the_top_links_to_notes_and_groups_and_keeps_a_web_address() {
+        use super::lane::{NoteFile, OpenSnap, compute};
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("link-field");
+        let id_b = "bb".repeat(32);
+        app.catalog = vec![
+            summary("a", &["Legendarium/Stories"]),
+            summary(&id_b, &["short-stories"]),
+        ];
+        app.catalog[1].title = "The Lantern".to_owned();
+        let _ = app.update(Message::ShowNotes);
+        // Typing offers matching notes and groups.
+        let _ = app.update(Message::LinkDraft("lan".to_owned()));
+        assert_eq!(
+            app.link_options(),
+            [(id_b.clone(), "The Lantern".to_owned())]
+        );
+        let _ = app.update(Message::LinkDraft("stor".to_owned()));
+        let labels: Vec<String> = app.link_options().into_iter().map(|(_, l)| l).collect();
+        assert_eq!(labels, ["# Legendarium/Stories", "# short-stories"]);
+        drop(app.view());
+        // Enter on an exact name links to it, a group by its path.
+        let _ = app.update(Message::LinkDraft("legendarium/stories".to_owned()));
+        let _ = app.update(Message::SetLink);
+        assert_eq!(app.refs, ["#Legendarium/Stories"]);
+        assert!(app.link_draft.is_empty());
+        // A pick from the list links to it, once.
+        let _ = app.update(Message::AddRef(id_b.clone()));
+        let _ = app.update(Message::AddRef(id_b.clone()));
+        assert_eq!(app.refs, ["#Legendarium/Stories", id_b.as_str()]);
+        assert!(
+            app.stored_body()
+                .contains("%%ambient-refs: #Legendarium/Stories, ")
+        );
+        // Words that fit nothing are not kept, and an address is the one web link.
+        let _ = app.update(Message::LinkDraft("nothing like it".to_owned()));
+        let _ = app.update(Message::SetLink);
+        assert_eq!(app.refs.len(), 2);
+        assert!(app.link.is_empty());
+        let _ = app.update(Message::LinkDraft("example.org/a".to_owned()));
+        let _ = app.update(Message::SetLink);
+        assert_eq!(app.link, "https://example.org/a");
+        assert_eq!(app.refs.len(), 2);
+        drop(app.view());
+        // What it links to is a link like any other: in the panel, the graph, and the backlinks.
+        let body = app.stored_body();
+        let files = [
+            NoteFile {
+                id: "me".to_owned(),
+                title: "Me".to_owned(),
+                body,
+            },
+            NoteFile {
+                id: id_b.clone(),
+                title: "The Lantern".to_owned(),
+                body: "words".to_owned(),
+            },
+        ];
+        let open = OpenSnap {
+            selected: Some("me".to_owned()),
+            title: "Me".to_owned(),
+            stored: files[0].body.clone(),
+            unsaved: Vec::new(),
+        };
+        let done = compute(&files, &open);
+        assert_eq!(done.links_to, [(id_b.clone(), "The Lantern".to_owned())]);
+        assert_eq!(
+            done.group_edges,
+            [("me".to_owned(), "legendarium/stories".to_owned())]
+        );
+        let back = OpenSnap {
+            selected: Some(id_b.clone()),
+            title: "The Lantern".to_owned(),
+            stored: "words".to_owned(),
+            unsaved: Vec::new(),
+        };
+        assert_eq!(
+            compute(&files, &back).backlinks,
+            [("me".to_owned(), "Me".to_owned())]
+        );
+        // Removing one is a change to save.
+        let _ = app.update(Message::RemoveRef(id_b));
+        assert_eq!(app.refs, ["#Legendarium/Stories"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

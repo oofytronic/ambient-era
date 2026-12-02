@@ -1195,18 +1195,21 @@ pub struct NoteMeta {
     pub tags: Vec<String>,
     /// One address the note points at, or empty.
     pub link: String,
+    /// Notes and groups it links to from the top of the note: a note's id, or `#` and a group's
+    /// path. In the order written.
+    pub refs: Vec<String>,
 }
 
 /// Split the hidden lines off a note body.
 ///
-/// The lines are `%%ambient-link: https://example.org%%` and `%%ambient-tags: clinic, follow-up%%`,
-/// each at most once, in either order, and only at the end. Anything else, including a `#name`
+/// The lines are `%%ambient-link: https://example.org%%`, `%%ambient-refs: <id>, #Group/Path%%`, and
+/// `%%ambient-tags: clinic, follow-up%%`, each at most once, in either order, and only at the end. Anything else, including a `#name`
 /// in the writing, stays in the prose.
 #[must_use]
 pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
     let mut rest = body.trim_end_matches(['\n', '\r']);
     let mut meta = NoteMeta::default();
-    let (mut have_tags, mut have_link) = (false, false);
+    let (mut have_tags, mut have_link, mut have_refs) = (false, false, false);
     loop {
         let (head, line) = match rest.rsplit_once('\n') {
             Some((head, line)) => (Some(head), line.trim()),
@@ -1218,6 +1221,9 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
         } else if !have_link && let Some(link) = parse_link_line(line) {
             meta.link = link;
             have_link = true;
+        } else if !have_refs && let Some(refs) = parse_refs_line(line) {
+            meta.refs = refs;
+            have_refs = true;
         } else {
             break;
         }
@@ -1226,7 +1232,7 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
             None => return (String::new(), meta),
         }
     }
-    if !have_tags && !have_link {
+    if !have_tags && !have_link && !have_refs {
         return (body.to_owned(), meta);
     }
     (rest.to_owned(), meta)
@@ -1234,7 +1240,7 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
 
 /// Put the hidden lines back on the end of `prose`. Empty ones are left out.
 #[must_use]
-pub fn join_note_meta(prose: &str, tags: &[String], link: &str) -> String {
+pub fn join_note_meta(prose: &str, tags: &[String], link: &str, refs: &[String]) -> String {
     let (prose, _) = split_note_meta(prose);
     let mut out = prose.trim_end_matches(['\n', '\r']).to_owned();
     let mut add = |line: String| {
@@ -1245,6 +1251,19 @@ pub fn join_note_meta(prose: &str, tags: &[String], link: &str) -> String {
     };
     if let Some(link) = clean_link(link) {
         add(format!("%%ambient-link: {link}%%"));
+    }
+    let refs: Vec<&String> = refs
+        .iter()
+        .filter(|each| clean_ref(each).is_some())
+        .collect();
+    if !refs.is_empty() {
+        add(format!(
+            "%%ambient-refs: {}%%",
+            refs.iter()
+                .map(|each| each.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     if !tags.is_empty() {
         add(format!("%%ambient-tags: {}%%", tags.join(", ")));
@@ -1263,7 +1282,7 @@ pub fn split_note_tags(body: &str) -> (String, Vec<String>) {
 /// on the body is not kept: use `join_note_meta` to keep it.
 #[must_use]
 pub fn join_note_tags(prose: &str, tags: &[String]) -> String {
-    join_note_meta(prose, tags, "")
+    join_note_meta(prose, tags, "", &[])
 }
 
 /// A link as it may be kept: one line, no `%`, no longer than 500 characters.
@@ -1274,6 +1293,38 @@ pub fn clean_link(link: &str) -> Option<String> {
         return None;
     }
     Some(link.to_owned())
+}
+
+/// A reference as it may be kept: a note's id, or `#` and a group's path, with no comma, bar,
+/// percent or line break, and no longer than 120 characters.
+#[must_use]
+pub fn clean_ref(entry: &str) -> Option<String> {
+    let entry = entry.trim();
+    if entry.is_empty()
+        || entry.chars().count() > 120
+        || entry.contains([',', '|', '%', '\n', '\r'])
+    {
+        return None;
+    }
+    let id = entry.len() == 64 && entry.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let group = entry
+        .strip_prefix('#')
+        .is_some_and(|path| !path.trim().is_empty());
+    (id || group).then(|| entry.to_owned())
+}
+
+fn parse_refs_line(line: &str) -> Option<Vec<String>> {
+    let rest = line.strip_prefix("%%ambient-refs:")?;
+    let rest = rest.strip_suffix("%%")?.trim();
+    let mut refs: Vec<String> = Vec::new();
+    for part in rest.split(',') {
+        if let Some(each) = clean_ref(part)
+            && !refs.iter().any(|have| have.eq_ignore_ascii_case(&each))
+        {
+            refs.push(each);
+        }
+    }
+    Some(refs)
 }
 
 fn parse_link_line(line: &str) -> Option<String> {
@@ -1524,7 +1575,7 @@ mod tests {
     fn a_note_keeps_a_link_and_tags_in_hidden_lines_at_its_end() {
         use super::{join_note_meta, split_note_meta, split_note_tags};
         let tags = vec!["clinic".to_owned(), "Work/Plan".to_owned()];
-        let sealed = join_note_meta("Words here", &tags, " https://example.org/a ");
+        let sealed = join_note_meta("Words here", &tags, " https://example.org/a ", &[]);
         assert_eq!(
             sealed,
             "Words here\n%%ambient-link: https://example.org/a%%\n%%ambient-tags: clinic, Work/Plan%%"
@@ -1548,8 +1599,37 @@ mod tests {
         let (prose, meta) = split_note_meta("%%ambient-link: https://x.org%%\nthen words");
         assert_eq!(prose, "%%ambient-link: https://x.org%%\nthen words");
         assert!(meta.link.is_empty());
-        assert_eq!(join_note_meta("p", &[], "https://x.org/%41"), "p");
-        assert_eq!(join_note_meta("p", &[], ""), "p");
+        assert_eq!(join_note_meta("p", &[], "https://x.org/%41", &[]), "p");
+        assert_eq!(join_note_meta("p", &[], "", &[]), "p");
+    }
+
+    #[test]
+    fn a_note_keeps_what_it_links_to_from_its_top_in_a_hidden_line() {
+        use super::{clean_ref, join_note_meta, split_note_meta};
+        let id = "ab".repeat(32);
+        let refs = vec![
+            id.clone(),
+            "#Legendarium/Stories".to_owned(),
+            "nonsense".to_owned(),
+        ];
+        let sealed = join_note_meta("Words", &["a".to_owned()], "", &refs);
+        assert_eq!(
+            sealed,
+            format!("Words\n%%ambient-refs: {id}, #Legendarium/Stories%%\n%%ambient-tags: a%%"),
+            "a reference that is neither a note nor a group is not written"
+        );
+        let (prose, meta) = split_note_meta(&sealed);
+        assert_eq!(prose, "Words");
+        assert_eq!(meta.refs, [id.clone(), "#Legendarium/Stories".to_owned()]);
+        assert_eq!(meta.tags, ["a"]);
+        // Only hidden lines: no prose. In the middle of the writing it is writing.
+        let (prose, meta) = split_note_meta(&format!("%%ambient-refs: {id}%%"));
+        assert!(prose.is_empty() && meta.refs == [id.clone()]);
+        let (prose, meta) = split_note_meta(&format!("%%ambient-refs: {id}%%\nthen"));
+        assert!(prose.starts_with("%%ambient-refs") && meta.refs.is_empty());
+        assert_eq!(clean_ref("#"), None);
+        assert_eq!(clean_ref("#a, b"), None);
+        assert_eq!(clean_ref(" #Group/Path "), Some("#Group/Path".to_owned()));
     }
 
     use std::sync::Arc;

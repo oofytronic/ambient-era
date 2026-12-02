@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-02 — the link field at the top of a note links to notes and groups
+
+The owner expected the field at the top of a note to be where a note or group is picked, as well as `[[`. It now offers the notes and groups that fit what is typed, as chips under the row, and Enter on an exact name links to it. They are kept on a third hidden line at the end of the sealed body, `%%ambient-refs: <note id>, #Group/Path%%`, beside the link and tag lines. Nothing on the wire changes. A reference shows as a chip that opens it, with a cross to remove it, and the panel, the graph, and the backlinks count it as a link. A web address is still the one web link, now just an arrow with the address on hover, so the row keeps its line.
+
 ## 2026-12-02 — the `[[` suggestions are drawn
 
 Typing `[[` or `[[#` showed nothing. The suggestions are an overlay of the line being typed in, and `Release`, the wrapper at the top of the writing page, did not pass overlays up, so they were never drawn. The test for them only looked at where lines were, never at whether the card was there. A headless test now draws the page after `[[`, `[[#`, and `[[al` and asks that it differs from the page without them.
