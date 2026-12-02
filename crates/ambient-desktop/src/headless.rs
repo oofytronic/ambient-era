@@ -1394,3 +1394,44 @@ fn the_caret_is_drawn_in_the_note_on_an_empty_line_a_word_and_an_empty_note() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The suggestions after `[[` and `[[#` are drawn. They are an overlay of something deep in the
+/// writing page, and one wrapper on the way up did not pass overlays on, so they were never seen.
+#[test]
+fn the_suggestions_after_a_double_bracket_are_drawn_for_notes_and_for_groups() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-menu-drawn");
+    let mut screen = Headless::new();
+    let size = Size::new(1100.0, 760.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1100.0);
+    app.catalog = vec![
+        summary("alpha", &["Legendarium/Stories"]),
+        summary("beta", &["short-stories"]),
+    ];
+    let _ = app.update(Message::NewNote);
+    let shot = |app: &mut App, screen: &mut Headless, text: &str| {
+        app.body.load(text);
+        app.body.place_byte(text.len());
+        frame_pixels(app, size, Size::new(1100, 760), true, &mut screen.renderer)
+    };
+    let closed = shot(&mut app, &mut screen, "see x");
+    for text in ["see [[", "see [[#", "see [[al"] {
+        let open = shot(&mut app, &mut screen, text);
+        // Under the line the text is on, where the card floats, the page is not as it was.
+        let mut differ = 0_usize;
+        for y in 215..600_usize {
+            for x in 330..800_usize {
+                let at = (y * 1100 + x) * 4;
+                if open[at..at + 3] != closed[at..at + 3] {
+                    differ += 1;
+                }
+            }
+        }
+        assert!(
+            differ > 1_000,
+            "no suggestions are drawn after {text:?}: {differ}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

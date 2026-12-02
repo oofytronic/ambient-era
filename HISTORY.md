@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-02 — the `[[` suggestions are drawn
+
+Typing `[[` or `[[#` showed nothing. The suggestions are an overlay of the line being typed in, and `Release`, the wrapper at the top of the writing page, did not pass overlays up, so they were never drawn. The test for them only looked at where lines were, never at whether the card was there. A headless test now draws the page after `[[`, `[[#`, and `[[al` and asks that it differs from the page without them.
+
 ## 2026-12-01 — a note can link to a group
 
 The owner wanted a short story tagged `short-stories` to link to the `legendarium` group, with relations able to come from anywhere and go anywhere. `[[#Legendarium/Stories/Epic 1]]` in a note is a link to that group, at any depth. It is a link and not a second membership: the story stays in `short-stories`. The graph draws a dashed line from its dot to the edge of that circle and keeps the two groups near, the panel lists the groups a note links to, and a group in view lists the notes that link to it. `[[` offers groups after the notes, `[[#` offers only groups, and the right-press menu in the writing has Link to a group. Nothing on the wire changed, since it is a line in the sealed body like any other link. Not done: a group as the place a link starts, and links following a group when it is renamed.

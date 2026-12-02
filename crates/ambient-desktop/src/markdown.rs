@@ -7112,6 +7112,22 @@ impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for Release<
             .as_widget_mut()
             .operate(child, layout, renderer, operation);
     }
+
+    /// The suggestions under the line being typed in are an overlay of something inside the page.
+    /// Without this they were never drawn, whatever was typed after `[[`.
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut iced::advanced::widget::Tree,
+        layout: iced::advanced::Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &iced::Rectangle,
+        translation: iced::Vector,
+    ) -> Option<iced::advanced::overlay::Element<'b, Message, Theme, iced::Renderer>> {
+        let child = tree.children.first_mut()?;
+        self.child
+            .as_widget_mut()
+            .overlay(child, layout, renderer, viewport, translation)
+    }
 }
 
 impl<'a> From<Release<'a>> for Element<'a, Message> {
