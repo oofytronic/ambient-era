@@ -34,7 +34,7 @@ pub fn note_is_deleted(body: &str) -> bool {
 }
 
 /// One note in a list.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct NoteSummary {
     /// Hex note id.
     pub id: String,
@@ -51,6 +51,12 @@ pub struct NoteSummary {
     pub version: String,
     /// When the newest snapshot was written, in advisory unix milliseconds, if its event says.
     pub modified: Option<u64>,
+    /// What the note says about itself, from its hidden synopsis line.
+    pub synopsis: String,
+    /// Where the note is in the writing, from its hidden status line.
+    pub status: String,
+    /// How many words are in the writing, not counting the hidden lines.
+    pub words: usize,
 }
 
 /// One surviving snapshot.
@@ -1144,6 +1150,12 @@ fn summary(
             .cloned()
             .unwrap_or_else(|| short_hex(&head.signer))
     });
+    let (prose, first_meta) = heads
+        .first()
+        .map_or((String::new(), NoteMeta::default()), |head| {
+            split_note_meta(&head.body)
+        });
+    let words = prose.split_whitespace().count();
     NoteSummary {
         id: hex(id),
         title: heads
@@ -1157,6 +1169,9 @@ fn summary(
             .map(|head| head.event_id.to_string())
             .unwrap_or_default(),
         modified: modified.get(id).copied(),
+        synopsis: first_meta.synopsis,
+        status: first_meta.status,
+        words,
     }
 }
 
@@ -1198,18 +1213,24 @@ pub struct NoteMeta {
     /// Notes and groups it links to from the top of the note: a note's id, or `#` and a group's
     /// path. In the order written.
     pub refs: Vec<String>,
+    /// A sentence or two about what the note is, on one line, or empty.
+    pub synopsis: String,
+    /// Where the note is in the writing, such as `First draft`, or empty.
+    pub status: String,
 }
 
 /// Split the hidden lines off a note body.
 ///
-/// The lines are `%%ambient-link: https://example.org%%`, `%%ambient-refs: <id>, #Group/Path%%`, and
-/// `%%ambient-tags: clinic, follow-up%%`, each at most once, in either order, and only at the end. Anything else, including a `#name`
-/// in the writing, stays in the prose.
+/// The lines are `%%ambient-link: https://example.org%%`, `%%ambient-refs: <id>, #Group/Path%%`,
+/// `%%ambient-synopsis: words%%`, `%%ambient-status: First draft%%`, and
+/// `%%ambient-tags: clinic, follow-up%%`, each at most once, in any order, and only at the end.
+/// Anything else, including a `#name` in the writing, stays in the prose.
 #[must_use]
 pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
     let mut rest = body.trim_end_matches(['\n', '\r']);
     let mut meta = NoteMeta::default();
     let (mut have_tags, mut have_link, mut have_refs) = (false, false, false);
+    let (mut have_synopsis, mut have_status) = (false, false);
     loop {
         let (head, line) = match rest.rsplit_once('\n') {
             Some((head, line)) => (Some(head), line.trim()),
@@ -1224,6 +1245,12 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
         } else if !have_refs && let Some(refs) = parse_refs_line(line) {
             meta.refs = refs;
             have_refs = true;
+        } else if !have_synopsis && let Some(words) = parse_one_line("synopsis", line, 300) {
+            meta.synopsis = words;
+            have_synopsis = true;
+        } else if !have_status && let Some(words) = parse_one_line("status", line, 24) {
+            meta.status = words;
+            have_status = true;
         } else {
             break;
         }
@@ -1232,7 +1259,7 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
             None => return (String::new(), meta),
         }
     }
-    if !have_tags && !have_link && !have_refs {
+    if !have_tags && !have_link && !have_refs && !have_synopsis && !have_status {
         return (body.to_owned(), meta);
     }
     (rest.to_owned(), meta)
@@ -1241,6 +1268,21 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
 /// Put the hidden lines back on the end of `prose`. Empty ones are left out.
 #[must_use]
 pub fn join_note_meta(prose: &str, tags: &[String], link: &str, refs: &[String]) -> String {
+    join_meta(
+        prose,
+        &NoteMeta {
+            tags: tags.to_vec(),
+            link: link.to_owned(),
+            refs: refs.to_vec(),
+            ..NoteMeta::default()
+        },
+    )
+}
+
+/// The same for every hidden line a note can have. Use this one to change one part of what a note
+/// keeps and leave the rest as it was.
+#[must_use]
+pub fn join_meta(prose: &str, meta: &NoteMeta) -> String {
     let (prose, _) = split_note_meta(prose);
     let mut out = prose.trim_end_matches(['\n', '\r']).to_owned();
     let mut add = |line: String| {
@@ -1249,26 +1291,44 @@ pub fn join_note_meta(prose: &str, tags: &[String], link: &str, refs: &[String])
         }
         out.push_str(&line);
     };
-    if let Some(link) = clean_link(link) {
+    if let Some(link) = clean_link(&meta.link) {
         add(format!("%%ambient-link: {link}%%"));
     }
-    let refs: Vec<&String> = refs
+    let refs: Vec<&str> = meta
+        .refs
         .iter()
         .filter(|each| clean_ref(each).is_some())
+        .map(String::as_str)
         .collect();
     if !refs.is_empty() {
-        add(format!(
-            "%%ambient-refs: {}%%",
-            refs.iter()
-                .map(|each| each.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
+        add(format!("%%ambient-refs: {}%%", refs.join(", ")));
     }
-    if !tags.is_empty() {
-        add(format!("%%ambient-tags: {}%%", tags.join(", ")));
+    for (name, words, most) in [
+        ("synopsis", &meta.synopsis, 300),
+        ("status", &meta.status, 24),
+    ] {
+        if let Some(words) = clean_one_line(words, most) {
+            add(format!("%%ambient-{name}: {words}%%"));
+        }
+    }
+    if !meta.tags.is_empty() {
+        add(format!("%%ambient-tags: {}%%", meta.tags.join(", ")));
     }
     out
+}
+
+/// One line of words as a hidden line may keep it: the breaks are spaces, no `%`, no more than
+/// `most` characters. Nothing when nothing is left.
+#[must_use]
+pub fn clean_one_line(words: &str, most: usize) -> Option<String> {
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!words.is_empty() && words.chars().count() <= most && !words.contains('%')).then_some(words)
+}
+
+fn parse_one_line(name: &str, line: &str, most: usize) -> Option<String> {
+    let rest = line.strip_prefix("%%ambient-")?.strip_prefix(name)?;
+    let rest = rest.strip_prefix(':')?.strip_suffix("%%")?;
+    clean_one_line(rest, most)
 }
 
 /// Split the hidden tag line off a note body. The link line goes too, so what is left is prose.
@@ -1601,6 +1661,44 @@ mod tests {
         assert!(meta.link.is_empty());
         assert_eq!(join_note_meta("p", &[], "https://x.org/%41", &[]), "p");
         assert_eq!(join_note_meta("p", &[], "", &[]), "p");
+    }
+
+    #[test]
+    fn a_note_keeps_a_synopsis_and_a_status_and_a_summary_counts_its_words() {
+        use super::{NoteMeta, clean_one_line, join_meta, split_note_meta};
+        let meta = NoteMeta {
+            tags: vec!["Novel".to_owned()],
+            synopsis: "  Maya finds\nthe lantern.  ".to_owned(),
+            status: "First draft".to_owned(),
+            ..NoteMeta::default()
+        };
+        let sealed = join_meta("Three words here", &meta);
+        assert_eq!(
+            sealed,
+            "Three words here\n%%ambient-synopsis: Maya finds the lantern.%%\n%%ambient-status: First draft%%\n%%ambient-tags: Novel%%"
+        );
+        let (prose, back) = split_note_meta(&sealed);
+        assert_eq!(prose, "Three words here");
+        assert_eq!(back.synopsis, "Maya finds the lantern.");
+        assert_eq!(back.status, "First draft");
+        // Changing one part leaves the others as they were.
+        let changed = join_meta(
+            &sealed,
+            &NoteMeta {
+                status: "Done".to_owned(),
+                ..back
+            },
+        );
+        let (_, again) = split_note_meta(&changed);
+        assert_eq!(
+            (again.status.as_str(), again.synopsis.as_str()),
+            ("Done", "Maya finds the lantern.")
+        );
+        // Nothing, too much, and a percent are not kept.
+        assert_eq!(clean_one_line("   ", 10), None);
+        assert_eq!(clean_one_line("a long long line", 5), None);
+        assert_eq!(clean_one_line("50% done", 20), None);
+        assert_eq!(join_meta("p", &NoteMeta::default()), "p");
     }
 
     #[test]

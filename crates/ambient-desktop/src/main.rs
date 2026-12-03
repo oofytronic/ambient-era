@@ -5,6 +5,7 @@
 //! Sync, pairing, and chat call `ambient-cli`. This file does not seal events.
 //! The relay it can start is cleartext on `127.0.0.1` only.
 
+use group_view::GroupView;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,7 @@ mod dates;
 mod due;
 mod export;
 mod files;
+mod group_view;
 mod habit_view;
 mod habits;
 mod lane;
@@ -431,8 +433,16 @@ struct App {
     link_draft: String,
     /// What the note links to from its top: note ids and `#group` paths.
     refs: Vec<String>,
+    /// What the open note says about itself, and where it is in the writing.
+    synopsis: String,
+    status: String,
     /// Which dropdown of the note's bar is open, if one is.
     meta_menu: Option<MetaMenu>,
+    /// The group in view as a board or an outline, instead of the note, and the number of words
+    /// each group is meant to come to, kept on this computer.
+    group_view: Option<GroupView>,
+    targets: BTreeMap<String, usize>,
+    target_draft: String,
     tag_draft: String,
     /// The notes the open note links to, as id and title.
     links_to: Vec<(String, String)>,
@@ -563,6 +573,17 @@ enum Message {
     OpenGroup(String),
     /// Open a group's own note, made the first time, by the group's path.
     ViewGroupNote(String),
+    /// The group in view as a board or an outline, or back to the note.
+    ShowGroupView(Option<GroupView>),
+    /// The target of the group in view, as typed, and kept.
+    TargetDraft(String),
+    SetTarget,
+    /// Press the status of a note on the board: the next one.
+    CycleStatus(String),
+    /// The synopsis of the open note, as typed.
+    SynopsisChanged(String),
+    /// The status of the open note, or none for an empty one.
+    SetStatus(String),
     /// Make a task of the words of a chat message.
     TaskFromChat(String),
     /// Put the words of a chat message into the open note, as a quotation.
@@ -1568,7 +1589,12 @@ impl App {
             link: String::new(),
             link_draft: String::new(),
             refs: Vec::new(),
+            synopsis: String::new(),
+            status: String::new(),
             meta_menu: None,
+            group_view: None,
+            targets: BTreeMap::new(),
+            target_draft: String::new(),
             tag_draft: String::new(),
             links_to: Vec::new(),
             graph_edges: Vec::new(),
@@ -1641,6 +1667,7 @@ impl App {
         app.done_on = profile::load_done_on(&app.dir);
         app.drafts = profile::load_drafts(&app.dir);
         app.orders = profile::load_order(&app.dir);
+        app.targets = profile::load_targets(&app.dir);
         app.my_words = profile::load_words(&app.dir).into_iter().collect();
         if !app.my_words.is_empty() {
             app.share_words();
@@ -1770,6 +1797,11 @@ impl App {
             }
             Message::PickTag(tag) => {
                 self.tag = if self.tag == tag { None } else { tag };
+                if self.tag.is_none() {
+                    self.leave_group_view();
+                } else {
+                    self.sync_target_draft();
+                }
                 self.refresh_shown();
                 Task::none()
             }
@@ -2075,6 +2107,34 @@ impl App {
                 Task::none()
             }
             Message::ViewGroupNote(path) => self.view_group_note(&path),
+            Message::ShowGroupView(view) => {
+                self.show_group_view(view);
+                Task::none()
+            }
+            Message::TargetDraft(words) => {
+                self.target_draft = words;
+                Task::none()
+            }
+            Message::SetTarget => {
+                self.set_target();
+                Task::none()
+            }
+            Message::CycleStatus(id) => self.cycle_status(&id),
+            Message::SynopsisChanged(words) => {
+                let words: String = words.chars().take(300).collect();
+                if words != self.synopsis {
+                    self.synopsis = words;
+                    self.arm_pause();
+                }
+                Task::none()
+            }
+            Message::SetStatus(status) => {
+                if status != self.status {
+                    self.status = status;
+                    self.arm_pause();
+                }
+                Task::none()
+            }
             Message::TaskFromChat(words) => self.task_from_message(&words),
             Message::QuoteIntoNote(words) => self.quote_into_note(&words),
             Message::ToggleMetaMenu(kind) => {
@@ -3185,6 +3245,7 @@ impl App {
                 Task::none()
             }
             Message::ToggleDeleted => {
+                self.leave_group_view();
                 self.deleted_open = !self.deleted_open;
                 self.graph_open = false;
                 self.graph = None;
@@ -3201,6 +3262,7 @@ impl App {
                 self.restore_text(note.id, note.title, note.body)
             }
             Message::ToggleHistory => {
+                self.leave_group_view();
                 self.history_open = !self.history_open;
                 self.deleted_open = false;
                 self.graph_open = false;
@@ -3246,6 +3308,7 @@ impl App {
             }
             Message::Restored(result) => self.finish_restore(result),
             Message::ToggleGraph => {
+                self.leave_group_view();
                 self.deleted_open = false;
                 self.graph_open = !self.graph_open;
                 self.graph_cam = GraphCam::default();
@@ -4418,11 +4481,24 @@ impl App {
 
     /// What a group in view offers under the list: its own note, and the tasks written in it.
     fn group_hub(&self, tag: &str) -> Element<'_, Message> {
-        let mut hub = row![ghost_label(
-            "View the group's note",
-            Message::ViewGroupNote(tag.to_owned()),
-        )]
-        .spacing(4);
+        let words = self.group_words(tag);
+        let mut hub = row![
+            ghost_label("Board", Message::ShowGroupView(Some(GroupView::Board))),
+            ghost_label("Outline", Message::ShowGroupView(Some(GroupView::Outline))),
+            ghost_label(
+                "View the group's note",
+                Message::ViewGroupNote(tag.to_owned()),
+            ),
+            text(format!(
+                "{} {}",
+                group_view::thousands(words),
+                if words == 1 { "word" } else { "words" }
+            ))
+            .size(12)
+            .color(self.ink().muted),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
         let open = self.open_tasks_in_group(tag);
         if open > 0 {
             hub = hub.push(ghost_label_owned(
@@ -6893,9 +6969,8 @@ impl App {
     /// What the palette offers for what is typed: the things it can do, then the notes whose
     /// titles hold every word. Nothing here is a second copy of anything. Each row is a message
     /// the window already understands.
-    fn palette_rows(&self) -> Vec<PaletteRow> {
-        let query = self.palette.as_deref().unwrap_or("");
-        let mut actions = Self::fixed_actions();
+    /// What the palette can do with the group in view.
+    fn group_actions(&self, actions: &mut Vec<(&'static str, &'static str, Message)>) {
         if self.tag.is_some() {
             actions.push((
                 "Read this group, one note after another",
@@ -6913,6 +6988,31 @@ impl App {
                 Message::ExportGroup(export::Kind::Page),
             ));
         }
+        if self.tag.is_some() {
+            actions.push((
+                "Corkboard of this group",
+                "Cards with synopsis and status",
+                Message::ShowGroupView(Some(GroupView::Board)),
+            ));
+            actions.push((
+                "Outline of this group",
+                "Rows with synopsis and status",
+                Message::ShowGroupView(Some(GroupView::Outline)),
+            ));
+        }
+        if let Some(group) = &self.tag {
+            actions.push((
+                "Rename or merge this group",
+                "Every note in it",
+                Message::RenameGroupOpen(group_key(&tag_path(group))),
+            ));
+        }
+    }
+
+    fn palette_rows(&self) -> Vec<PaletteRow> {
+        let query = self.palette.as_deref().unwrap_or("");
+        let mut actions = Self::fixed_actions();
+        self.group_actions(&mut actions);
         if self.selected.is_some() {
             actions.push((
                 "Print this note or save it as PDF",
@@ -6926,13 +7026,6 @@ impl App {
                     .iter()
                     .map(|(label, hint, op)| (*label, *hint, Message::TableOp(*op))),
             );
-        }
-        if let Some(group) = &self.tag {
-            actions.push((
-                "Rename or merge this group",
-                "Every note in it",
-                Message::RenameGroupOpen(group_key(&tag_path(group))),
-            ));
         }
         if let Some(id) = &self.selected {
             let held = self.pinned.contains(id);
@@ -7311,10 +7404,7 @@ impl App {
                 let key = group_key(&tag_path(TEMPLATES));
                 meta.tags.retain(|tag| group_key(&tag_path(tag)) != key);
                 let prose = prose.replace("{{date}}", &daily_title(today));
-                (
-                    title,
-                    ambient_cli::join_note_meta(&prose, &meta.tags, &meta.link, &meta.refs),
-                )
+                (title, ambient_cli::join_meta(&prose, &meta))
             }
         };
         self.screen = Screen::Notes;
@@ -7498,6 +7588,7 @@ impl App {
             Sheet::Settings => self.settings_sheet(),
             Sheet::None if self.screen == Screen::Chat => self.chat_pane(),
             Sheet::None if self.screen == Screen::Tasks => self.tasks_pane(),
+            Sheet::None if self.group_view.is_some() && !self.compact() => self.group_pane(),
             Sheet::None if self.graph_open && !self.compact() => self.graph_pane(),
             Sheet::None if self.deleted_open && !self.compact() => self.deleted_pane(),
             Sheet::None if self.history_open && !self.compact() => self.history_pane(),
@@ -7539,6 +7630,7 @@ impl App {
             Sheet::Invite => plain("Invite"),
             Sheet::None if self.screen == Screen::Chat => self.chat_bar(),
             Sheet::None if self.screen == Screen::Tasks => self.task_bar(),
+            Sheet::None if self.group_view.is_some() => plain("Group"),
             Sheet::None if self.graph_open => plain("Graph"),
             Sheet::None if self.deleted_open => plain("Recently deleted"),
             Sheet::None if self.history_open => plain("Version history"),
@@ -9000,6 +9092,7 @@ impl App {
 
     fn show_note(&mut self, id: &str) {
         self.meta_menu = None;
+        self.leave_group_view();
         self.remember_place();
         self.history_open = false;
         self.deleted_open = false;
@@ -9064,6 +9157,7 @@ impl App {
 
     fn clear_editor(&mut self) {
         self.meta_menu = None;
+        self.leave_group_view();
         self.older = None;
         self.version_wait = None;
         self.send_open = false;
@@ -9099,6 +9193,8 @@ impl App {
         self.tags.clear();
         self.link.clear();
         self.refs.clear();
+        self.synopsis.clear();
+        self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -9120,7 +9216,16 @@ impl App {
     }
 
     fn stored_body(&self) -> String {
-        ambient_cli::join_note_meta(&self.body.text(), &self.tags, &self.link, &self.refs)
+        ambient_cli::join_meta(
+            &self.body.text(),
+            &ambient_cli::NoteMeta {
+                tags: self.tags.clone(),
+                link: self.link.clone(),
+                refs: self.refs.clone(),
+                synopsis: self.synopsis.clone(),
+                status: self.status.clone(),
+            },
+        )
     }
 
     fn load_sealed(&mut self, sealed: &str) {
@@ -9128,6 +9233,8 @@ impl App {
         self.tags = meta.tags;
         self.link = meta.link;
         self.refs = meta.refs;
+        self.synopsis = meta.synopsis;
+        self.status = meta.status;
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load(&prose);
@@ -10652,6 +10759,7 @@ impl App {
             Sheet::None if self.screen == Screen::Tasks => self.tasks_pane(),
             Sheet::None if self.screen == Screen::Chat && !self.detail => self.chat_browser(),
             Sheet::None if self.screen == Screen::Chat => self.chat_pane(),
+            Sheet::None if self.group_view.is_some() && self.detail => self.group_pane(),
             Sheet::None if self.graph_open && self.detail => self.graph_pane(),
             Sheet::None if self.deleted_open && self.detail => self.deleted_pane(),
             Sheet::None if self.history_open && self.detail => self.history_pane(),
@@ -11727,6 +11835,41 @@ impl App {
         list.into()
     }
 
+    /// The note's synopsis, which says what it is in a line or two, and where it is in the
+    /// writing. Both are kept on hidden lines of the note, so they go wherever the note goes.
+    fn about_this_note(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let mut states = row![].spacing(4);
+        for name in STATUSES {
+            let chosen = self.status == *name;
+            states = states.push(
+                button(text(*name).size(12))
+                    .padding([4, 8])
+                    .on_press(Message::SetStatus(if chosen {
+                        String::new()
+                    } else {
+                        (*name).to_owned()
+                    }))
+                    .style(list_row(chosen)),
+            );
+        }
+        column![
+            text("SYNOPSIS").size(11).color(ink.muted),
+            text_input("What is this note, in a line or two?", &self.synopsis)
+                .id(iced::widget::Id::new("note-synopsis"))
+                .on_input(Message::SynopsisChanged)
+                .on_submit(Message::FieldDone)
+                .padding([6, 8])
+                .size(13)
+                .style(field_style),
+            text("STATUS").size(11).color(ink.muted),
+            states.wrap().vertical_spacing(4),
+        ]
+        .spacing(6)
+        .padding([0, 8])
+        .into()
+    }
+
     /// What belongs to this one note and not to the page: where it was written, and what can be
     /// done with it as a whole.
     fn note_settings<'a>(
@@ -11735,6 +11878,7 @@ impl App {
     ) -> iced::widget::Column<'a, Message> {
         let ink = self.ink();
         let saved = self.selected.is_some();
+        block = block.push(self.about_this_note());
         let mut facts = column![].spacing(10).padding([0, 8]);
         let mut shown_any = false;
         for (key, label) in NOTE_FACTS {
@@ -12994,6 +13138,8 @@ impl App {
         self.tags.clear();
         self.link.clear();
         self.refs.clear();
+        self.synopsis.clear();
+        self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -13055,6 +13201,8 @@ impl App {
         self.tags.clear();
         self.link.clear();
         self.refs.clear();
+        self.synopsis.clear();
+        self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -13402,9 +13550,10 @@ impl App {
                 skipped += 1;
                 continue;
             }
-            let (prose, meta) = ambient_cli::split_note_meta(&body);
+            let (prose, mut meta) = ambient_cli::split_note_meta(&body);
             if let Some(tags) = Self::moved_tags(&meta.tags, &from, &to) {
-                let sealed = ambient_cli::join_note_meta(&prose, &tags, &meta.link, &meta.refs);
+                meta.tags = tags;
+                let sealed = ambient_cli::join_meta(&prose, &meta);
                 writes.push((id, title, sealed));
             }
         }
@@ -13873,6 +14022,8 @@ impl App {
         self.tags.clear();
         self.link.clear();
         self.refs.clear();
+        self.synopsis.clear();
+        self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load("");
@@ -17396,6 +17547,10 @@ fn window_event(
 /// the quick capture box (`J`), from anywhere in the window.
 /// The facts about a note the settings panel can show, by the key that is kept when one is
 /// hidden, and in the order they are shown.
+/// The places a note can be in the writing. A status is kept as the words, so a note that has
+/// another keeps it, but these are the ones to choose from.
+const STATUSES: &[&str] = &["To do", "First draft", "Revised", "Final", "Done"];
+
 const NOTE_FACTS: &[(&str, &str)] = &[
     ("home", "Home device"),
     ("tags", "Tags"),
@@ -20204,6 +20359,7 @@ mod app_tests {
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             version: String::new(),
             modified: None,
+            ..Default::default()
         };
         app.catalog = vec![
             note("a", &["project", "reading"]),
@@ -20284,6 +20440,7 @@ mod app_tests {
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             version: String::new(),
             modified: None,
+            ..Default::default()
         }
     }
 
@@ -20628,6 +20785,138 @@ mod app_tests {
         app.palette = Some("maya".to_owned());
         let hints: Vec<String> = app.palette_rows().into_iter().map(|row| row.hint).collect();
         assert!(hints.iter().any(|hint| hint == "Chat"), "{hints:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_note_keeps_a_synopsis_and_a_status_that_the_rest_of_its_lines_leave_alone() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("synopsis");
+        let (id, _) = write_snapshot(
+            &dir,
+            None,
+            "Chapter",
+            &ambient_cli::join_note_tags("words here", &["Novel".to_owned()]),
+        )
+        .expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        app.show_note(&id);
+        let _ = app.update(Message::SynopsisChanged(
+            "Maya finds the lantern.".to_owned(),
+        ));
+        let _ = app.update(Message::SetStatus("First draft".to_owned()));
+        let sealed = app.stored_body();
+        assert!(sealed.contains("%%ambient-synopsis: Maya finds the lantern.%%"));
+        assert!(sealed.contains("%%ambient-status: First draft%%"));
+        assert!(app.editor_dirty(), "it is a change to save");
+        // Pressing the one chosen takes it away, and the tags are as they were.
+        let _ = app.update(Message::SetStatus(String::new()));
+        assert!(!app.stored_body().contains("ambient-status"));
+        assert!(app.stored_body().contains("%%ambient-tags: Novel%%"));
+        // A rename of the group leaves both in place.
+        app.load_sealed(&sealed);
+        app.rename = Some(("novel".to_owned(), "Book".to_owned()));
+        let _ = ambient_cli::split_note_meta(&sealed);
+        let (_, meta) = ambient_cli::split_note_meta(&sealed);
+        assert_eq!(meta.synopsis, "Maya finds the lantern.");
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_can_be_seen_as_a_board_or_an_outline_with_its_words_and_a_target() {
+        use super::group_view::{GroupView, next_status, parse_target, thousands};
+        let _turn = one_at_a_time();
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(12_400), "12,400");
+        assert_eq!(thousands(1_000_000), "1,000,000");
+        assert_eq!(parse_target("12,400 words"), Some(12_400));
+        assert_eq!(parse_target("0"), None);
+        assert_eq!(parse_target("many"), None);
+        assert_eq!(next_status(""), "To do");
+        assert_eq!(next_status("Done"), "");
+        assert_eq!(next_status("Something else"), "To do");
+        let dir = folder("group-board");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let mut ids = Vec::new();
+        for (title, words) in [
+            ("Chapter 2", "two words"),
+            ("Chapter 1", "one two three four"),
+        ] {
+            let (id, _) = write_snapshot(
+                &dir,
+                None,
+                title,
+                &ambient_cli::join_meta(
+                    words,
+                    &ambient_cli::NoteMeta {
+                        tags: vec!["Legendarium/Stories".to_owned()],
+                        synopsis: format!("About {title}."),
+                        ..ambient_cli::NoteMeta::default()
+                    },
+                ),
+            )
+            .expect("note");
+            ids.push(id);
+        }
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        // The words are counted from the writing, not the hidden lines, and the order is by title
+        // until it is set by hand.
+        let one = app
+            .catalog
+            .iter()
+            .find(|n| n.title == "Chapter 1")
+            .expect("one");
+        assert_eq!((one.words, one.synopsis.as_str()), (4, "About Chapter 1."));
+        let _ = app.update(Message::PickTag(Some("legendarium".to_owned())));
+        assert_eq!(app.group_words("legendarium"), 6);
+        let titles: Vec<&str> = app
+            .group_notes("legendarium")
+            .iter()
+            .map(|n| n.title.as_str())
+            .collect();
+        assert_eq!(titles, ["Chapter 1", "Chapter 2"]);
+        // A view needs a group in view.
+        let _ = app.update(Message::PickTag(None));
+        let _ = app.update(Message::ShowGroupView(Some(GroupView::Board)));
+        assert!(app.group_view.is_none());
+        let _ = app.update(Message::PickTag(Some("legendarium".to_owned())));
+        for view in [GroupView::Board, GroupView::Outline] {
+            let _ = app.update(Message::ShowGroupView(Some(view)));
+            assert_eq!(app.group_view, Some(view));
+            drop(app.view());
+        }
+        // A target is kept on this computer, and met when the words reach it.
+        let _ = app.update(Message::TargetDraft("1,000".to_owned()));
+        let _ = app.update(Message::SetTarget);
+        assert_eq!(app.targets.get("legendarium"), Some(&1000));
+        assert_eq!(
+            super::profile::load_targets(&dir).get("legendarium"),
+            Some(&1000)
+        );
+        assert_eq!(app.target_draft, "1,000");
+        drop(app.view());
+        let _ = app.update(Message::TargetDraft("soon".to_owned()));
+        let _ = app.update(Message::SetTarget);
+        assert_eq!(
+            app.targets.get("legendarium"),
+            Some(&1000),
+            "not a number, so not kept"
+        );
+        let _ = app.update(Message::TargetDraft(String::new()));
+        let _ = app.update(Message::SetTarget);
+        assert!(app.targets.is_empty() && super::profile::load_targets(&dir).is_empty());
+        // Pressing a card's status writes the next one into that note, and opening a note leaves.
+        let _ = tests_support::take_writes();
+        let _ = app.update(Message::CycleStatus(ids[1].clone()));
+        settle(&mut app);
+        let cycled = app.catalog.iter().find(|n| n.id == ids[1]).expect("note");
+        assert_eq!(cycled.status, "To do");
+        assert_eq!(cycled.synopsis, "About Chapter 1.", "the synopsis is kept");
+        let _ = app.update(Message::Select(ids[0].clone()));
+        assert!(app.group_view.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

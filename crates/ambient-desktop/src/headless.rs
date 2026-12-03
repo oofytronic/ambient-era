@@ -976,6 +976,32 @@ fn busy_calendar_week(app: &mut App) {
     app.cal_mode = super::calendar::CalMode::Week;
 }
 
+/// A group in view as a board, with long titles and synopses, many notes, and a target.
+fn busy_group_board(app: &mut App) {
+    app.catalog = (0..14)
+        .map(|n| {
+            let mut note =
+                super::app_tests::summary(&format!("n{n}"), &["Legendarium/Stories/Epic 1"]);
+            note.title = format!("Chapter {n} with a rather long title that keeps going on");
+            note.synopsis = "Maya finds the lantern in the old tower and does not tell anyone, \
+                which she will regret when the lights go out in the valley below."
+                .to_owned();
+            note.status = "Revised".to_owned();
+            note.words = 1_234 * (n + 1);
+            note
+        })
+        .collect();
+    app.tag = Some("legendarium".to_owned());
+    app.targets.insert("legendarium".to_owned(), 500_000);
+    app.refresh_shown();
+    app.show_group_view(Some(super::group_view::GroupView::Board));
+}
+
+fn busy_group_outline(app: &mut App) {
+    busy_group_board(app);
+    app.show_group_view(Some(super::group_view::GroupView::Outline));
+}
+
 fn busy_menu(app: &mut App) {
     // At the far corner, so the menu has to be kept inside the window to stay clear of its edge.
     super::context::note_pointer(Point::new(5000.0, 5000.0));
@@ -1026,6 +1052,14 @@ fn busy_states() -> Vec<Busy> {
             "the calendar by the week, with a crowded day",
             Box::new(busy_calendar_week),
         ),
+        (
+            "a group as a board, with many notes and a target",
+            Box::new(busy_group_board),
+        ),
+        (
+            "a group as an outline, with many notes",
+            Box::new(busy_group_outline),
+        ),
         ("a right-press menu in the far corner", Box::new(busy_menu)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
@@ -1060,6 +1094,8 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.habit_confirm = None;
             app.habits_note_open = false;
             app.cal_mode = super::calendar::CalMode::Month;
+            app.group_view = None;
+            app.tag = None;
             app.cal_day = None;
             app.context = None;
             app.task_pick = None;

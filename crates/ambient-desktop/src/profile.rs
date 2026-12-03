@@ -396,6 +396,44 @@ pub(super) fn store_order(
     fs::write(dir.join("order"), text).map_err(|_| "could not write the order".to_owned())
 }
 
+/// How many words each group is meant to come to: a group's key, then the number. Not sealed and
+/// not sent, so it stays on this computer, like the order set by hand.
+pub(super) fn load_targets(dir: &Path) -> std::collections::BTreeMap<String, usize> {
+    let mut found = std::collections::BTreeMap::new();
+    let Ok(text) = fs::read_to_string(dir.join("targets")) else {
+        return found;
+    };
+    for line in text.lines().skip(1) {
+        let Some((key, words)) = line.split_once('\t') else {
+            continue;
+        };
+        if let Ok(words) = words.trim().parse::<usize>()
+            && !key.is_empty()
+            && words > 0
+        {
+            found.insert(key.to_owned(), words);
+        }
+    }
+    found
+}
+
+pub(super) fn store_targets(
+    dir: &Path,
+    targets: &std::collections::BTreeMap<String, usize>,
+) -> Result<(), String> {
+    let mut text = String::from("v1\n");
+    for (key, words) in targets {
+        if key.is_empty() || *words == 0 {
+            continue;
+        }
+        text.push_str(&one_line(key));
+        text.push('\t');
+        text.push_str(&words.to_string());
+        text.push('\n');
+    }
+    fs::write(dir.join("targets"), text).map_err(|_| "could not write the targets".to_owned())
+}
+
 /// How far this computer has read each conversation. Not sealed. Not sent.
 pub(super) fn load_seen(dir: &Path) -> Vec<(String, usize)> {
     let Ok(text) = fs::read_to_string(dir.join("seen")) else {

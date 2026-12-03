@@ -212,6 +212,14 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
 
+## Synopsis, status, the board, and the outline, what is not done
+
+- **A synopsis is one line, up to 300 characters,** typed in the note's panel. It is not edited on the card or in the outline. A status is one of five words from the panel. A note that has another word, written by hand into its hidden line, keeps it and shows it, but the window cannot set one.
+- **The board and the outline are not dragged.** The order is the one set by hand in the list, then by title. A card cannot be moved, and there are no labels or colors.
+- **A target is for a group, not for a day.** There is no session target, and nothing counts the words written today. A target is kept on this computer and does not follow the group to a second one.
+- **A group's words are the notes in it and in the groups inside it,** counted from the newest version of each, not including a group's own hidden note. A note with two versions counts the first.
+- **No Scrivenings.** Reading a group is one note after another, and writing is still one note at a time.
+
 ## Between the tabs, what is not done
 
 - **The palette finds a conversation, not the message in it.** A hit in what was said opens the chat at the latest message. Only the newest 400 messages of each conversation are searched, and they are held in memory.

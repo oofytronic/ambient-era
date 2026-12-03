@@ -27,8 +27,8 @@ pub use host::{
 pub use notes::{CliError, run};
 pub use session::{
     DELETED_BODY, DeletedNote, DeviceLine, NoteMeta, NoteSnap, NoteSummary, NoteVersion, Notebook,
-    ShownHead, ShownNote, clean_link, clean_ref, join_note_meta, join_note_tags, note_is_deleted,
-    random_name, split_note_meta, split_note_tags,
+    ShownHead, ShownNote, clean_link, clean_one_line, clean_ref, join_meta, join_note_meta,
+    join_note_tags, note_is_deleted, random_name, split_note_meta, split_note_tags,
 };
 
 pub use sync::{INTRODUCTION, NetMode, NetSetting, check_relay_url};
