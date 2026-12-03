@@ -10,6 +10,12 @@
 //!
 //! What is written is readable text with no lock on it. The window says so.
 
+mod ast;
+pub(crate) mod book;
+mod docx;
+mod epub;
+mod zipw;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +31,31 @@ pub(crate) enum Kind {
     Markdown,
     /// A page, which a browser prints or saves as a PDF.
     Page,
+    /// A book for an e-reader.
+    Epub,
+    /// A Word file.
+    Docx,
+}
+
+impl Kind {
+    /// Whether this is made as a book, from the blocks of the notes, and not as text.
+    pub(crate) fn is_book(self) -> bool {
+        matches!(self, Self::Epub | Self::Docx)
+    }
+}
+
+/// What kind of picture a file is, by its ending, when it is one a book can hold.
+fn image_kind(name: &str) -> Option<&'static str> {
+    let ext = Path::new(name).extension()?.to_str()?;
+    if ext.eq_ignore_ascii_case("png") {
+        Some("png")
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+        Some("jpeg")
+    } else if ext.eq_ignore_ascii_case("gif") {
+        Some("gif")
+    } else {
+        None
+    }
 }
 
 /// A name that is safe as a file name, and never empty.
@@ -129,9 +160,81 @@ pub(crate) fn write(
     let (text, extension) = match kind {
         Kind::Markdown => (markdown_of(name, &pieces, group), "md"),
         Kind::Page => (page_of(name, &pieces, group), "html"),
+        Kind::Epub | Kind::Docx => {
+            return Err("That is made as a book, not as text.".to_owned());
+        }
     };
     let path = dest.join(format!("{stem}.{extension}"));
     std::fs::write(&path, text).map_err(|_| "Could not write the export.".to_owned())?;
+    Ok(path)
+}
+
+/// The moment as `2026-12-03T10:00:00Z`, for what a book says about when it was made.
+pub(crate) fn iso_stamp(unix_ms: u64) -> String {
+    let secs = unix_ms / 1000;
+    let (days, rest) = (secs / 86_400, secs % 86_400);
+    // The calendar day from the days since 1970, by the usual civil-from-days arithmetic.
+    let shifted = i64::try_from(days).unwrap_or(0) + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let day_of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_part = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
+    let month = if month_part < 10 {
+        month_part + 3
+    } else {
+        month_part - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        (rest % 3600) / 60,
+        rest % 60
+    )
+}
+
+/// Write a book of `pieces` into `<root>/export/`, as an ePub or a Word file named for `name`.
+/// The pictures the notes point at are read from the notebook and put inside it. Returns the file.
+///
+/// # Errors
+///
+/// A short sentence a person can read, when the folder or the file could not be written.
+pub(crate) fn write_book(
+    root: &Path,
+    name: &str,
+    pieces: &[Piece],
+    group: bool,
+    kind: Kind,
+    options: &book::Options,
+    now_ms: u64,
+) -> Result<PathBuf, String> {
+    let dest = root.join("export");
+    std::fs::create_dir_all(&dest).map_err(|_| "Could not make the export folder.".to_owned())?;
+    let made = book::book_of(name, pieces, group, &options.author);
+    let media = |file: &str| -> Option<Vec<u8>> {
+        let plain = !file.is_empty()
+            && !file.contains(['/', '\\', ':'])
+            && file != ".."
+            && !file.starts_with('.');
+        plain
+            .then(|| std::fs::read(root.join("note-files").join(file)).ok())
+            .flatten()
+    };
+    let stamp = iso_stamp(now_ms);
+    let (bytes, extension) = match kind {
+        Kind::Epub => (epub::epub_of(&made, &media, &stamp)?, "epub"),
+        Kind::Docx => (
+            docx::docx_of(&made, &options.setup, &media, &stamp)?,
+            "docx",
+        ),
+        Kind::Markdown | Kind::Page => {
+            return Err("That is made as text, not as a book.".to_owned());
+        }
+    };
+    let path = dest.join(format!("{}.{extension}", file_stem(name)));
+    std::fs::write(&path, bytes).map_err(|_| "Could not write the export.".to_owned())?;
     Ok(path)
 }
 
@@ -961,6 +1064,128 @@ mod tests {
             title: title.to_owned(),
             body: body.to_owned(),
         }
+    }
+
+    fn contains(bytes: &[u8], needle: &str) -> bool {
+        bytes
+            .windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("export-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("note-files")).expect("dir");
+        dir
+    }
+
+    fn png() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            8,
+            4,
+            image::Rgb([200, 30, 30]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .expect("png");
+        bytes
+    }
+
+    const BOOK_TEXT: &str = "Some **bold** words & a [link](https://a.org/x?y=1&z=2).\n\n- one\n- two\n\n3. third\n4. fourth\n\n![the lantern](note-files/lantern.png)\n\n| a | b |\n| - | - |\n| 1 | 2 |\n";
+
+    #[test]
+    fn an_epub_is_a_zip_of_pages_with_a_contents_and_the_pictures_inside() {
+        let dir = scratch("epub");
+        std::fs::write(dir.join("note-files/lantern.png"), png()).expect("picture");
+        let pieces = [
+            piece("Chapter <One>", BOOK_TEXT),
+            piece("Chapter Two", "later"),
+        ];
+        let options = crate::export::book::Options {
+            author: "A. Writer".to_owned(),
+            ..Default::default()
+        };
+        let path = super::write_book(
+            &dir,
+            "My Book",
+            &pieces,
+            true,
+            Kind::Epub,
+            &options,
+            1_796_292_000_000,
+        )
+        .expect("epub");
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("epub"));
+        let bytes = std::fs::read(&path).expect("read");
+        // The first thing in it is the plain name of what it is, as a reader looks for it.
+        assert_eq!(&bytes[..4], &[0x50, 0x4B, 0x03, 0x04]);
+        assert_eq!(&bytes[30..38], b"mimetype");
+        assert_eq!(&bytes[38..58], b"application/epub+zip");
+        for want in [
+            "META-INF/container.xml",
+            "OEBPS/content.opf",
+            "OEBPS/nav.xhtml",
+            "OEBPS/c2.xhtml",
+            "OEBPS/images/001-lantern.png",
+            "<dc:creator>A. Writer</dc:creator>",
+            "<dc:title>My Book</dc:title>",
+            "Chapter &lt;One&gt;",
+            "<strong>bold</strong>",
+            "href=\"https://a.org/x?y=1&amp;z=2\"",
+            "<ol start=\"3\">",
+            "2026-12-03T",
+        ] {
+            assert!(contains(&bytes, want), "no {want}");
+        }
+        // Nothing of the page that reaches out, and no script.
+        assert!(!contains(&bytes, "<script"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_word_file_has_styles_numbered_lists_links_a_picture_and_the_page_it_is_set_on() {
+        let dir = scratch("docx");
+        std::fs::write(dir.join("note-files/lantern.png"), png()).expect("picture");
+        let pieces = [piece("One", BOOK_TEXT)];
+        let path = super::write_book(
+            &dir,
+            "My Book",
+            &pieces,
+            true,
+            Kind::Docx,
+            &crate::export::book::Options::default(),
+            0,
+        )
+        .expect("docx");
+        let bytes = std::fs::read(&path).expect("read");
+        for want in [
+            "[Content_Types].xml",
+            "word/document.xml",
+            "word/styles.xml",
+            "word/numbering.xml",
+            "word/media/image1.png",
+            "<w:pgSz w:w=\"12240\" w:h=\"15840\"/>",
+            "<w:pStyle w:val=\"Heading1\"/>",
+            "<w:b/>",
+            "<w:hyperlink r:id=\"rLink1\">",
+            "Target=\"https://a.org/x?y=1&amp;z=2\"",
+            "<w:startOverride w:val=\"3\"/>",
+            "<w:tbl>",
+            "PAGE",
+        ] {
+            assert!(contains(&bytes, want), "no {want}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_moment_is_written_as_the_iso_date_a_book_carries() {
+        assert_eq!(super::iso_stamp(0), "1970-01-01T00:00:00Z");
+        assert_eq!(super::iso_stamp(951_782_400_000), "2000-02-29T00:00:00Z");
+        assert_eq!(super::iso_stamp(1_796_292_000_000), "2026-12-03T10:00:00Z");
     }
 
     #[test]

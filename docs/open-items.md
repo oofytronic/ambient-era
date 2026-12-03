@@ -212,6 +212,15 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
 
+## Export as an ePub or a Word file, what is not done
+
+- **No author setting yet.** An ePub and a Word file carry the author only when one is set, and nothing sets it yet. The title is the group's name.
+- **The ePub has no cover.** It opens on a title page of words. A cover picture is not made or taken.
+- **The Word file is on a Letter page** with an inch all round and a page number at the foot. Facing pages, with a wider margin at the binding, are not set in it.
+- **GIF and other pictures are left out of a Word file,** which takes PNG and JPEG, and an ePub takes those and GIF. Another kind is shown as its description.
+- **A link to a place in the page,** which is a note's link, is its words in a Word file, since there is no page for it to go to.
+- **Not checked in a reader.** The ePub was opened with pandoc, not in an e-reader or against the ePub checker, and the Word file was drawn by LibreOffice, not by Word.
+
 ## Writing a group as one page, and the note beside, what is not done
 
 - **A selection stops at the end of a note.** Writing a group as one page has one note live at a time. Text cannot be selected, cut, or dragged across two notes, and a key held down on the last row does not carry on into the next note.

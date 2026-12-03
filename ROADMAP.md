@@ -45,7 +45,7 @@ Named by the owner on 2026-12-09. Desktop only, still one person on one computer
 | Organizing | Links between notes, groups made from tags and renamed or merged everywhere, a graph that fills the page, versions and a recently deleted list. | Built |
 | Tasks | A task is a line in a note. A List with Today, Overdue, and Upcoming, a Calendar that is a day or week timeline or a month, and Habits, as three modes of the tab. Times, repeats, priority, subtasks, snooze, and plain-language adding. | Built |
 | Habits | A habit is a line in a note and is known by an id. Schedules, times of day, counts with a weekly total, and a kind way of saying how it is going. Check-ins stay on this computer. | Built. Reminders are not |
-| Getting out | Export a note or a group as Markdown or a page to print as a PDF, automatic backups with advice about where copies go, and a window that remembers where it was. | Built |
+| Getting out | Export a note or a group as an ePub, a Word file, Markdown, or a page to print, automatic backups with advice about where copies go, and a window that remembers where it was. | Built |
 | Care | A Spelling card, a motion setting that follows the system, the keys listed in Settings, and layout tested at every width without a window. | Built. No screen reader |
 
 **Exit.** The owner lives in it for real work. The layout is checked by tests that draw frames without a window, and by the owner looking. That is not the same as the owner having looked at every width. [docs/open-items.md](docs/open-items.md) says what has not been seen.

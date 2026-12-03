@@ -33,6 +33,7 @@ mod context;
 mod dates;
 mod due;
 mod export;
+mod export_view;
 mod files;
 mod group_edit;
 mod group_view;
@@ -338,6 +339,8 @@ struct App {
     capture_task: bool,
     /// The list of templates a new note can start from.
     templates_open: bool,
+    /// The card that says what to export a group or a note as, while it is open.
+    export_open: Option<export_view::Subject>,
     /// Renaming or merging a group: its key, and the new name as typed.
     rename: Option<(String, String)>,
     /// The graph limited to one group, by its key, and how it is panned and zoomed.
@@ -971,6 +974,10 @@ enum Message {
     ExportNotes,
     /// The group in view as one Markdown file or one page to print.
     ExportGroup(export::Kind),
+    /// Ask what to export the group in view, or the open note, as.
+    ExportOpen(export_view::Subject),
+    /// Export what the card was opened for, as this.
+    ExportRun(export::Kind),
     /// The open note as a Markdown file or a page to print.
     ExportNote(export::Kind),
     ConfirmWipe,
@@ -1553,6 +1560,7 @@ impl App {
             capture: None,
             capture_task: false,
             templates_open: false,
+            export_open: None,
             rename: None,
             graph_group: None,
             hidden_props: BTreeSet::new(),
@@ -3012,6 +3020,21 @@ impl App {
                 focus_named("capture-input")
             }
             Message::CaptureSave => self.capture_save(),
+            Message::ExportOpen(subject) => {
+                self.palette = None;
+                self.capture = None;
+                self.context = None;
+                self.export_open = Some(subject);
+                Task::none()
+            }
+            Message::ExportRun(kind) => {
+                match self.export_open.take() {
+                    Some(export_view::Subject::Group) => self.export_group(kind),
+                    Some(export_view::Subject::Note) => self.export_open_note(kind),
+                    None => {}
+                }
+                Task::none()
+            }
             Message::TemplatesOpen => {
                 self.palette = None;
                 self.capture = None;
@@ -3284,6 +3307,7 @@ impl App {
             }
             Message::RenameSave => self.rename_save(),
             Message::CloseOverlays => {
+                self.export_open = None;
                 self.meta_menu = None;
                 self.context = None;
                 self.rename = None;
@@ -3887,6 +3911,9 @@ impl App {
         }
         if self.templates_open {
             return Some((self.templates_card(), Message::CloseOverlays));
+        }
+        if let Some(subject) = self.export_open {
+            return Some((self.export_card(subject), Message::CloseOverlays));
         }
         if self.confirm_delete {
             return Some((self.delete_confirm(), Message::CancelDelete));
@@ -6934,6 +6961,7 @@ impl App {
             || self.context.is_some()
             || self.capture.is_some()
             || self.templates_open
+            || self.export_open.is_some()
             || self.rename.is_some()
     }
 
@@ -7030,6 +7058,11 @@ impl App {
                 Message::ToggleRead,
             ));
             actions.push((
+                "Export this group…",
+                "ePub, Word, web page, Markdown",
+                Message::ExportOpen(export_view::Subject::Group),
+            ));
+            actions.push((
                 "Export this group as Markdown",
                 "One file, in order",
                 Message::ExportGroup(export::Kind::Markdown),
@@ -7070,6 +7103,13 @@ impl App {
         let query = self.palette.as_deref().unwrap_or("");
         let mut actions = Self::fixed_actions();
         self.group_actions(&mut actions);
+        if self.selected.is_some() {
+            actions.push((
+                "Export this note…",
+                "ePub, Word, web page, Markdown",
+                Message::ExportOpen(export_view::Subject::Note),
+            ));
+        }
         if self.reference.is_some() {
             actions.push((
                 "Swap the note beside with this one",
@@ -12011,12 +12051,8 @@ impl App {
         if has_words {
             block = block.push(action_fill("Send to a chat", Message::SendNoteToChat));
             block = block.push(ghost_label(
-                "Export as Markdown",
-                Message::ExportNote(export::Kind::Markdown),
-            ));
-            block = block.push(ghost_label(
-                "Print or save as PDF",
-                Message::ExportNote(export::Kind::Page),
+                "Export…",
+                Message::ExportOpen(export_view::Subject::Note),
             ));
         }
         if saved || self.editor_dirty() {
@@ -12288,7 +12324,8 @@ impl App {
         let name = tag_path(&shown)
             .last()
             .map_or_else(|| shown.clone(), |last| (*last).to_owned());
-        self.finish_export(export::write(&self.dir, &name, &pieces, true, kind), kind);
+        let made = self.write_export(&name, &pieces, true, kind);
+        self.finish_export(made, kind);
     }
 
     /// Write the open note, as it is in the window now, as one file.
@@ -12305,7 +12342,30 @@ impl App {
             title.clone()
         };
         let pieces = [export::Piece { title, body }];
-        self.finish_export(export::write(&self.dir, &name, &pieces, false, kind), kind);
+        let made = self.write_export(&name, &pieces, false, kind);
+        self.finish_export(made, kind);
+    }
+
+    /// Write the pieces as this kind of file.
+    fn write_export(
+        &self,
+        name: &str,
+        pieces: &[export::Piece],
+        group: bool,
+        kind: export::Kind,
+    ) -> Result<PathBuf, String> {
+        if kind.is_book() {
+            return export::write_book(
+                &self.dir,
+                name,
+                pieces,
+                group,
+                kind,
+                &export::book::Options::default(),
+                clock::now_ms(),
+            );
+        }
+        export::write(&self.dir, name, pieces, group, kind)
     }
 
     fn finish_export(&mut self, result: Result<PathBuf, String>, kind: export::Kind) {
@@ -12324,6 +12384,8 @@ impl App {
                 return;
             }
             self.say("Opened in your browser. Print it and choose Save as PDF. The export is readable text with no lock.");
+        } else if kind.is_book() {
+            self.say(&format!("Exported to {}. It has no lock.", path.display()));
         } else {
             self.say(&format!(
                 "Exported to {}. It is readable text with no lock.",
@@ -21145,6 +21207,50 @@ mod app_tests {
         let _ = app.update(Message::OpenBeside(b));
         let _ = app.update(Message::CloseBeside);
         assert!(app.reference.is_none() && !app.split_open());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_export_card_offers_each_format_and_writes_the_one_chosen() {
+        use super::export::Kind;
+        use super::export_view::Subject;
+        let _turn = one_at_a_time();
+        let dir = folder("export-card");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        for (title, words) in [("Alpha", "first words"), ("Beta", "second words")] {
+            let _ = write_snapshot(
+                &dir,
+                None,
+                title,
+                &ambient_cli::join_note_tags(words, &["Book".to_owned()]),
+            )
+            .expect("note");
+        }
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::PickTag(Some("book".to_owned())));
+        // The card is a modal, and it closes the way the others do.
+        let _ = app.update(Message::ExportOpen(Subject::Group));
+        assert!(app.modal().is_some() && app.overlay_open());
+        drop(app.view());
+        let _ = app.update(Message::CloseOverlays);
+        assert!(app.modal().is_none() && app.export_open.is_none());
+        // Choosing a format writes it and closes the card.
+        for (kind, file) in [(Kind::Epub, "Book.epub"), (Kind::Docx, "Book.docx")] {
+            let _ = app.update(Message::ExportOpen(Subject::Group));
+            let _ = app.update(Message::ExportRun(kind));
+            assert!(app.export_open.is_none());
+            let bytes = std::fs::read(dir.join("export").join(file)).expect("the file");
+            assert_eq!(&bytes[..2], b"PK", "{file} is a zip");
+            assert!(app.message.contains(file), "{}", app.message);
+        }
+        // The open note is exported as itself, a single piece with no title page.
+        let (id, _) = write_snapshot(&dir, None, "Solo", "just this").expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        app.show_note(&id);
+        let _ = app.update(Message::ExportOpen(Subject::Note));
+        let _ = app.update(Message::ExportRun(Kind::Epub));
+        assert!(dir.join("export/Solo.epub").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

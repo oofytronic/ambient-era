@@ -14,8 +14,8 @@ use iced::widget::{button, column, container, mouse_area, row, text};
 use iced::{Element, Fill, Point, Theme};
 
 use super::{
-    App, Message, OVERDUE, TABLE_ACTIONS, card_style, export, group_key, hairline, list_row,
-    markdown, tag_path, vscroll,
+    App, Message, OVERDUE, TABLE_ACTIONS, card_style, group_key, hairline, list_row, markdown,
+    tag_path, vscroll,
 };
 
 static POINTER_X: AtomicU32 = AtomicU32::new(0);
@@ -152,15 +152,10 @@ impl App {
             item("Send to a chat", "", open(Message::SendNoteToChat)),
             item("Version history", "", open(Message::ToggleHistory)),
             after(item(
-                "Export as Markdown",
-                "",
-                open(Message::ExportNote(export::Kind::Markdown)),
+                "Export…",
+                "ePub, Word, web page",
+                open(Message::ExportOpen(super::export_view::Subject::Note)),
             )),
-            item(
-                "Print or save as PDF",
-                "",
-                open(Message::ExportNote(export::Kind::Page)),
-            ),
             danger(
                 "Delete",
                 "Asks first",
@@ -192,15 +187,10 @@ impl App {
             ),
             item("Read as one", "", in_view(Message::ToggleRead)),
             after(item(
-                "Export as Markdown",
-                "",
-                in_view(Message::ExportGroup(export::Kind::Markdown)),
+                "Export…",
+                "ePub, Word, web page",
+                Message::ExportOpen(super::export_view::Subject::Group),
             )),
-            item(
-                "Print or save as PDF",
-                "",
-                in_view(Message::ExportGroup(export::Kind::Page)),
-            ),
             item(
                 "View group note",
                 "Its links and notes",
