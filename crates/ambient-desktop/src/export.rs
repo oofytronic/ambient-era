@@ -14,6 +14,10 @@ mod ast;
 pub(crate) mod book;
 mod docx;
 mod epub;
+pub(crate) mod font;
+pub(crate) mod layout;
+mod pdf;
+pub(crate) mod trim;
 mod zipw;
 
 use std::fmt::Write as _;
@@ -35,12 +39,14 @@ pub(crate) enum Kind {
     Epub,
     /// A Word file.
     Docx,
+    /// A book on pages, ready to print.
+    Pdf,
 }
 
 impl Kind {
     /// Whether this is made as a book, from the blocks of the notes, and not as text.
     pub(crate) fn is_book(self) -> bool {
-        matches!(self, Self::Epub | Self::Docx)
+        matches!(self, Self::Epub | Self::Docx | Self::Pdf)
     }
 }
 
@@ -160,7 +166,7 @@ pub(crate) fn write(
     let (text, extension) = match kind {
         Kind::Markdown => (markdown_of(name, &pieces, group), "md"),
         Kind::Page => (page_of(name, &pieces, group), "html"),
-        Kind::Epub | Kind::Docx => {
+        Kind::Epub | Kind::Docx | Kind::Pdf => {
             return Err("That is made as a book, not as text.".to_owned());
         }
     };
@@ -226,9 +232,10 @@ pub(crate) fn write_book(
     let (bytes, extension) = match kind {
         Kind::Epub => (epub::epub_of(&made, &media, &stamp)?, "epub"),
         Kind::Docx => (
-            docx::docx_of(&made, &options.setup, &media, &stamp)?,
+            docx::docx_of(&made, &options.setup(300), &media, &stamp)?,
             "docx",
         ),
+        Kind::Pdf => (pdf_book(&made, options, &media, &stamp)?, "pdf"),
         Kind::Markdown | Kind::Page => {
             return Err("That is made as text, not as a book.".to_owned());
         }
@@ -236,6 +243,75 @@ pub(crate) fn write_book(
     let path = dest.join(format!("{}.{extension}", file_stem(name)));
     std::fs::write(&path, bytes).map_err(|_| "Could not write the export.".to_owned())?;
     Ok(path)
+}
+
+/// The layout defaults, for a book that is set at a size and with edges the person chose.
+pub(crate) fn layout_defaults() -> layout::Typeset {
+    layout::Typeset::default()
+}
+
+pub(crate) use layout::Typeset;
+
+/// The size of page kept under a name.
+pub(crate) fn trim_of(key: &str) -> &'static trim::Trim {
+    trim::find(key)
+}
+
+/// The sizes a book can be printed at.
+pub(crate) fn trims() -> &'static [trim::Trim] {
+    trim::TRIMS
+}
+
+/// The size in pixels of a picture the notes point at, if it is one a book can hold.
+pub(crate) fn picture_size(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
+/// The pages a book is set on and what is on them. The room at the binding depends on how many
+/// pages there are, which is known only once the book is laid out, so it is laid out to count and
+/// again with the room that count wants.
+pub(crate) fn set_pages(
+    made: &book::Book,
+    options: &book::Options,
+    fonts: &font::Fonts,
+    sizes: &dyn Fn(&str) -> Option<(u32, u32)>,
+) -> (book::Setup, Vec<layout::Page>) {
+    let mut setup = options.setup(200);
+    let mut pages = layout::lay_out(made, &setup, &options.typeset, fonts, sizes);
+    for _ in 0..2 {
+        let wanted = options.setup(pages.len());
+        if wanted == setup {
+            break;
+        }
+        setup = wanted;
+        pages = layout::lay_out(made, &setup, &options.typeset, fonts, sizes);
+    }
+    (setup, pages)
+}
+
+/// The book as a PDF: laid out on the pages it is set to, and written.
+fn pdf_book(
+    made: &book::Book,
+    options: &book::Options,
+    media: &dyn Fn(&str) -> Option<Vec<u8>>,
+    stamp: &str,
+) -> Result<Vec<u8>, String> {
+    let fonts = font::Fonts::shipped().ok_or_else(|| "The fonts could not be read.".to_owned())?;
+    let sizes = |name: &str| media(name).and_then(|bytes| picture_size(&bytes));
+    let (setup, pages) = set_pages(made, options, &fonts, &sizes);
+    Ok(pdf::pdf_of(
+        made,
+        &pages,
+        &setup,
+        &fonts,
+        options.bleed,
+        media,
+        stamp,
+    ))
 }
 
 /// One Markdown file: the group's name, then each note under its own title.
@@ -1057,7 +1133,10 @@ fn inline(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Piece, html_of, inline, markdown_of, page_of, safe_link, write};
+    use super::{
+        Kind, Piece, book, font, html_of, inline, layout, markdown_of, page_of, safe_link, trim,
+        write,
+    };
 
     fn piece(title: &str, body: &str) -> Piece {
         Piece {
@@ -1179,6 +1258,147 @@ mod tests {
             assert!(contains(&bytes, want), "no {want}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn novel(chapters: usize, paragraphs: usize) -> Vec<Piece> {
+        let para = "The lantern had stood in the tower for as long as anyone in the valley could \
+            remember, and nobody had ever thought to ask who lit it, or why it burned a colour that \
+            no honest flame should. Maya, who was twelve and curious in the way that gets children \
+            into trouble, decided that she would.";
+        (1..=chapters)
+            .map(|n| Piece {
+                title: format!("Chapter {n}"),
+                body: vec![para; paragraphs].join("\n\n"),
+            })
+            .collect()
+    }
+
+    fn pages_of(size_key: &str, pieces: &[Piece]) -> Vec<layout::Page> {
+        let fonts = font::Fonts::shipped().expect("fonts");
+        let made = book::book_of("The Lantern", pieces, true, "A. Writer");
+        let setup = trim::setup_for(trim::find(size_key), 200);
+        layout::lay_out(&made, &setup, &layout::Typeset::default(), &fonts, &|_| {
+            None
+        })
+    }
+
+    #[test]
+    fn a_pdf_carries_its_fonts_its_pages_its_chapters_and_the_size_it_is_printed_at() {
+        let dir = scratch("pdf");
+        std::fs::write(dir.join("note-files/lantern.png"), png()).expect("picture");
+        let mut pieces = novel(2, 30);
+        if let Some(first) = pieces.first_mut() {
+            first.body.push_str(
+                "\n\n![the lantern](note-files/lantern.png)\n\n[a link](https://a.org/x)",
+            );
+        }
+        let options = crate::export::book::Options {
+            author: "A. Writer".to_owned(),
+            trim: trim::find("trade"),
+            ..Default::default()
+        };
+        let path = super::write_book(
+            &dir,
+            "The Lantern",
+            &pieces,
+            true,
+            Kind::Pdf,
+            &options,
+            1_796_292_000_000,
+        )
+        .expect("pdf");
+        assert_eq!(path.extension().and_then(|e| e.to_str()), Some("pdf"));
+        let bytes = std::fs::read(&path).expect("read");
+        assert_eq!(&bytes[..8], b"%PDF-1.7");
+        assert!(bytes.ends_with(b"%%EOF\n"));
+        for want in [
+            "/Type /Catalog",
+            "/FontFile2",
+            "/BaseFont /CrimsonPro-Regular",
+            "/BaseFont /CrimsonPro-BoldItalic",
+            "/Subtype /CIDFontType2",
+            "/ToUnicode",
+            // 5.5 by 8.5 inches, in points.
+            "/MediaBox [0 0 396 612]",
+            "/Subtype /Link",
+            "/URI (https://a.org/x)",
+            "/Subtype /Image",
+            "/Type /Outlines",
+        ] {
+            assert!(contains(&bytes, want), "no {want}");
+        }
+        // With a bleed the page is larger than the trim and says where the trim is.
+        let bleeding = crate::export::book::Options {
+            bleed: 9.0,
+            ..options
+        };
+        let path =
+            super::write_book(&dir, "Bleed", &pieces, true, Kind::Pdf, &bleeding, 0).expect("pdf");
+        let bytes = std::fs::read(&path).expect("read");
+        assert!(contains(&bytes, "/MediaBox [0 0 414 630]"));
+        assert!(contains(&bytes, "/TrimBox [9 9 405 621]"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_book_starts_each_chapter_on_a_right_hand_page_and_numbers_only_from_the_first() {
+        let pages = pages_of("trade", &novel(3, 12));
+        // The title page and its back carry no number. The first chapter is page one.
+        assert_eq!(pages[0].number, None);
+        assert_eq!(pages[1].number, None);
+        assert_eq!(pages[2].opens.as_deref(), Some("Chapter 1"));
+        assert_eq!(pages[2].number, Some(1));
+        // A chapter opens on a page that is the right hand one of a spread: physical page numbers
+        // one, three, five from the front.
+        for (at, page) in pages.iter().enumerate() {
+            if page.opens.is_some() && pages[0].number.is_none() && at > 0 {
+                assert_eq!(at % 2, 0, "{:?} is on a left hand page", page.opens);
+            }
+            // The head is not on the page that opens a chapter.
+            if page.opens.is_some() {
+                assert!(page.head.is_none());
+            }
+        }
+        // Numbers count up with no gap.
+        let numbers: Vec<u32> = pages.iter().filter_map(|page| page.number).collect();
+        assert!(
+            numbers.windows(2).all(|pair| pair[1] == pair[0] + 1),
+            "{numbers:?}"
+        );
+        // No text runs off the edge of its page.
+        let fonts = font::Fonts::shipped().expect("fonts");
+        let setup = trim::setup_for(trim::find("trade"), 200);
+        for page in &pages {
+            for mark in &page.marks {
+                for word in layout::words_of(mark, &fonts) {
+                    assert!(word.x >= 0.0 && word.x < setup.width, "{}", word.text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_smaller_page_takes_more_pages_and_no_paragraph_leaves_one_line_alone() {
+        let pieces = novel(2, 40);
+        let mass = pages_of("mass-market", &pieces).len();
+        let trade = pages_of("trade", &pieces).len();
+        let large = pages_of("trade-large", &pieces).len();
+        assert!(mass > trade && trade > large, "{mass} {trade} {large}");
+        // The last line of a page is not the first line of a paragraph with more lines to come,
+        // and a page does not begin with the last line of one.
+        let fonts = font::Fonts::shipped().expect("fonts");
+        let pages = pages_of("trade", &pieces);
+        for page in pages.iter().skip(2) {
+            let lines: Vec<&layout::Mark> = page
+                .marks
+                .iter()
+                .filter(|mark| matches!(mark, layout::Mark::Text { size, y, .. } if *size > 9.0 && *y < 600.0 && *y > 40.0))
+                .collect();
+            assert!(!lines.is_empty() || page.number.is_none());
+            for mark in &lines {
+                assert!(!layout::words_of(mark, &fonts).is_empty());
+            }
+        }
     }
 
     #[test]

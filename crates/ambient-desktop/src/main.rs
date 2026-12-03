@@ -27,6 +27,7 @@ use qrcode::QrCode;
 
 mod accent;
 mod backups;
+mod book_preview;
 mod calendar;
 mod clock;
 mod context;
@@ -341,6 +342,11 @@ struct App {
     templates_open: bool,
     /// The card that says what to export a group or a note as, while it is open.
     export_open: Option<export_view::Subject>,
+    /// The card is on the page of a book's settings, and what a book was last made with.
+    export_book: bool,
+    /// A book's pages on the screen, while they are being looked at.
+    preview: Option<book_preview::Preview>,
+    book: profile::BookSettings,
     /// Renaming or merging a group: its key, and the new name as typed.
     rename: Option<(String, String)>,
     /// The graph limited to one group, by its key, and how it is panned and zoomed.
@@ -978,6 +984,15 @@ enum Message {
     ExportOpen(export_view::Subject),
     /// Export what the card was opened for, as this.
     ExportRun(export::Kind),
+    /// Show the settings of a book on pages in the Export card, or the formats again.
+    ExportBook(bool),
+    /// Look at the book's pages before it is made.
+    PreviewOpen(export_view::Subject),
+    /// Turn the preview on by this many spreads.
+    PreviewStep(isize),
+    PreviewClose,
+    /// Change what a book is made with.
+    BookSet(export_view::BookChange),
     /// The open note as a Markdown file or a page to print.
     ExportNote(export::Kind),
     ConfirmWipe,
@@ -1561,6 +1576,9 @@ impl App {
             capture_task: false,
             templates_open: false,
             export_open: None,
+            export_book: false,
+            preview: None,
+            book: profile::BookSettings::default(),
             rename: None,
             graph_group: None,
             hidden_props: BTreeSet::new(),
@@ -1696,6 +1714,7 @@ impl App {
         app.drafts = profile::load_drafts(&app.dir);
         app.orders = profile::load_order(&app.dir);
         app.targets = profile::load_targets(&app.dir);
+        app.book = profile::load_book(&app.dir);
         app.my_words = profile::load_words(&app.dir).into_iter().collect();
         if !app.my_words.is_empty() {
             app.share_words();
@@ -3025,6 +3044,30 @@ impl App {
                 self.capture = None;
                 self.context = None;
                 self.export_open = Some(subject);
+                self.export_book = false;
+                Task::none()
+            }
+            Message::PreviewOpen(subject) => {
+                self.open_preview(subject);
+                Task::none()
+            }
+            Message::PreviewStep(by) => {
+                if let Some(preview) = self.preview.as_mut() {
+                    let last = preview.spreads().saturating_sub(1);
+                    preview.spread = preview.spread.saturating_add_signed(by).min(last);
+                }
+                Task::none()
+            }
+            Message::PreviewClose => {
+                self.preview = None;
+                Task::none()
+            }
+            Message::ExportBook(on) => {
+                self.export_book = on;
+                Task::none()
+            }
+            Message::BookSet(change) => {
+                self.change_book(change);
                 Task::none()
             }
             Message::ExportRun(kind) => {
@@ -7063,6 +7106,11 @@ impl App {
                 Message::ExportOpen(export_view::Subject::Group),
             ));
             actions.push((
+                "Preview this group as a book",
+                "Pages at a printed size",
+                Message::PreviewOpen(export_view::Subject::Group),
+            ));
+            actions.push((
                 "Export this group as Markdown",
                 "One file, in order",
                 Message::ExportGroup(export::Kind::Markdown),
@@ -7693,6 +7741,7 @@ impl App {
             Sheet::Settings => self.settings_sheet(),
             Sheet::None if self.screen == Screen::Chat => self.chat_pane(),
             Sheet::None if self.screen == Screen::Tasks => self.tasks_pane(),
+            Sheet::None if self.preview.is_some() && !self.compact() => self.preview_pane(),
             Sheet::None if self.group_view.is_some() && !self.compact() => self.group_pane(),
             Sheet::None if self.graph_open && !self.compact() => self.graph_pane(),
             Sheet::None if self.deleted_open && !self.compact() => self.deleted_pane(),
@@ -7735,6 +7784,7 @@ impl App {
             Sheet::Invite => plain("Invite"),
             Sheet::None if self.screen == Screen::Chat => self.chat_bar(),
             Sheet::None if self.screen == Screen::Tasks => self.task_bar(),
+            Sheet::None if self.preview.is_some() => plain("Preview"),
             Sheet::None if self.group_view.is_some() => plain("Group"),
             Sheet::None if self.graph_open => plain("Graph"),
             Sheet::None if self.deleted_open => plain("Recently deleted"),
@@ -10891,6 +10941,7 @@ impl App {
             Sheet::None if self.screen == Screen::Tasks => self.tasks_pane(),
             Sheet::None if self.screen == Screen::Chat && !self.detail => self.chat_browser(),
             Sheet::None if self.screen == Screen::Chat => self.chat_pane(),
+            Sheet::None if self.preview.is_some() && self.detail => self.preview_pane(),
             Sheet::None if self.group_view.is_some() && self.detail => self.group_pane(),
             Sheet::None if self.graph_open && self.detail => self.graph_pane(),
             Sheet::None if self.deleted_open && self.detail => self.deleted_pane(),
@@ -12346,6 +12397,43 @@ impl App {
         self.finish_export(made, kind);
     }
 
+    /// What a book is made with now: the author, the size, and how the words are set.
+    fn book_options(&self) -> export::book::Options {
+        let defaults = export::layout_defaults();
+        export::book::Options {
+            author: self.book.author.clone(),
+            trim: export::trim_of(&self.book.trim),
+            typeset: export::Typeset {
+                size: self.book.size,
+                justify: self.book.justify,
+                heads: self.book.heads,
+                ..defaults
+            },
+            bleed: if self.book.bleed { 9.0 } else { 0.0 },
+        }
+    }
+
+    /// Take a change to what a book is made with, and keep it on this computer.
+    fn change_book(&mut self, change: export_view::BookChange) {
+        use export_view::BookChange;
+        match change {
+            BookChange::Author(words) => self.book.author = words.chars().take(120).collect(),
+            BookChange::Trim(key) => self.book.trim = key,
+            BookChange::Size(size) => self.book.size = size,
+            BookChange::Justify(on) => self.book.justify = on,
+            BookChange::Heads(on) => self.book.heads = on,
+            BookChange::Bleed(on) => self.book.bleed = on,
+        }
+        if let Err(err) = profile::store_book(&self.dir, &self.book) {
+            self.say(&err);
+        }
+        // A book being looked at is set again with the new choice.
+        if let Some(subject) = self.preview.as_ref().map(|held| held.subject) {
+            self.open_preview(subject);
+            self.export_open = Some(subject);
+        }
+    }
+
     /// Write the pieces as this kind of file.
     fn write_export(
         &self,
@@ -12361,7 +12449,7 @@ impl App {
                 pieces,
                 group,
                 kind,
-                &export::book::Options::default(),
+                &self.book_options(),
                 clock::now_ms(),
             );
         }
@@ -21251,6 +21339,104 @@ mod app_tests {
         let _ = app.update(Message::ExportOpen(Subject::Note));
         let _ = app.update(Message::ExportRun(Kind::Epub));
         assert!(dir.join("export/Solo.epub").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_book_is_set_on_a_chosen_size_kept_between_exports_previewed_and_made_as_a_pdf() {
+        use super::export::Kind;
+        use super::export_view::{BookChange, Subject};
+        let _turn = one_at_a_time();
+        let dir = folder("book-card");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::Resized(iced::Size::new(1400.0, 900.0)));
+        let para = "The lantern had stood in the tower for as long as anyone in the valley could remember, and nobody had ever thought to ask who lit it. ".repeat(6);
+        for n in 1..=3 {
+            let _ = write_snapshot(
+                &dir,
+                None,
+                &format!("Chapter {n}"),
+                &ambient_cli::join_note_tags(
+                    &vec![para.clone(); 12].join("\n\n"),
+                    &["Book".to_owned()],
+                ),
+            )
+            .expect("note");
+        }
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::PickTag(Some("book".to_owned())));
+        // The card has a page for a book's settings, and each choice is kept on this computer.
+        let _ = app.update(Message::ExportOpen(Subject::Group));
+        let _ = app.update(Message::ExportBook(true));
+        assert!(app.export_book);
+        drop(app.view());
+        let _ = app.update(Message::BookSet(BookChange::Author("A. Writer".to_owned())));
+        let _ = app.update(Message::BookSet(BookChange::Trim("mass-market".to_owned())));
+        let _ = app.update(Message::BookSet(BookChange::Size(11.0)));
+        let _ = app.update(Message::BookSet(BookChange::Justify(false)));
+        let kept = super::profile::load_book(&dir);
+        assert_eq!(kept, app.book);
+        assert_eq!(kept.trim, "mass-market");
+        assert_eq!(kept.author, "A. Writer");
+        assert!(!kept.justify && (kept.size - 11.0).abs() < 0.01);
+        // Looking at it lays it out and shows the first pages, and turns by spreads.
+        let _ = app.update(Message::PreviewOpen(Subject::Group));
+        assert!(app.export_open.is_none());
+        let mass = app
+            .preview
+            .as_ref()
+            .map(|each| each.pages.len())
+            .expect("a preview");
+        assert!(mass > 10, "{mass}");
+        drop(app.view());
+        let _ = app.update(Message::PreviewStep(-1));
+        assert_eq!(app.preview.as_ref().map(|each| each.spread), Some(0));
+        let _ = app.update(Message::PreviewStep(2));
+        assert_eq!(app.preview.as_ref().map(|each| each.spread), Some(2));
+        let _ = app.update(Message::PreviewStep(10_000));
+        let last = app
+            .preview
+            .as_ref()
+            .map(|each| each.spread)
+            .expect("preview");
+        assert_eq!(
+            last,
+            app.preview.as_ref().map_or(0, |each| each.spreads() - 1)
+        );
+        assert!(
+            !app.preview
+                .as_ref()
+                .map_or(String::new(), super::book_preview::Preview::label)
+                .is_empty()
+        );
+        drop(app.view());
+        // A bigger page has fewer of them, and the preview is set again at once.
+        let _ = app.update(Message::BookSet(BookChange::Trim("trade-large".to_owned())));
+        let large = app
+            .preview
+            .as_ref()
+            .map(|each| each.pages.len())
+            .expect("preview");
+        assert!(large < mass, "{large} against {mass}");
+        // Making the PDF writes it at that size, and the preview stays.
+        let _ = app.update(Message::ExportRun(Kind::Pdf));
+        assert!(app.preview.is_some());
+        // Not run without the card: nothing is exported when nothing was asked.
+        let _ = app.update(Message::ExportOpen(Subject::Group));
+        let _ = app.update(Message::ExportRun(Kind::Pdf));
+        let bytes = std::fs::read(dir.join("export/Book.pdf")).expect("the pdf");
+        assert_eq!(&bytes[..5], b"%PDF-");
+        // 6 by 9 inches, in points.
+        assert!(
+            bytes.windows(20).any(|w| w == b"/MediaBox [0 0 432 6"),
+            "the size is in it"
+        );
+        // Opening a note leaves the preview.
+        let (id, _) = write_snapshot(&dir, None, "Solo", "words").expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        app.show_note(&id);
+        assert!(app.preview.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

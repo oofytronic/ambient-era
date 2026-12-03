@@ -79,34 +79,44 @@ pub(crate) struct Setup {
 }
 
 impl Setup {
-    /// US Letter, an inch all round: what a document is when it is not a book.
-    pub(crate) const LETTER: Self = Self {
-        width: 612.0,
-        height: 792.0,
-        top: 72.0,
-        bottom: 72.0,
-        inside: 72.0,
-        outside: 72.0,
-    };
-
     /// How wide the writing is.
     pub(crate) fn text_width(&self) -> f32 {
         (self.width - self.inside - self.outside).max(36.0)
     }
+
+    /// How tall the writing is.
+    pub(crate) fn text_height(&self) -> f32 {
+        (self.height - self.top - self.bottom).max(36.0)
+    }
 }
 
 /// What a book is made with beside its words: who wrote it, and the pages it is set on.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Options {
     pub author: String,
-    pub setup: Setup,
+    /// The size of page the book is cut to.
+    pub trim: &'static super::trim::Trim,
+    /// How the words are set, for a PDF.
+    pub typeset: super::layout::Typeset,
+    /// The strip past the trim a printer cuts away, in points, for a PDF. None for a book with no
+    /// picture that runs to the edge.
+    pub bleed: f32,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
             author: String::new(),
-            setup: Setup::LETTER,
+            trim: super::trim::find("manuscript"),
+            typeset: super::layout::Typeset::default(),
+            bleed: 0.0,
         }
+    }
+}
+
+impl Options {
+    /// The pages the book is set on, with the room at the binding for this many pages.
+    pub(crate) fn setup(&self, pages: usize) -> Setup {
+        super::trim::setup_for(self.trim, pages)
     }
 }

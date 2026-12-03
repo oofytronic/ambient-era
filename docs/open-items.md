@@ -212,6 +212,19 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
 
+## Export as a PDF book, what is not done
+
+- **Nothing is hyphenated.** No dictionary is shipped, so a justified line on a narrow page, such as a mass market, shows wider gaps than a printer's would. Set the edge ragged in the book's settings if it looks loose.
+- **No kerning and no ligatures.** The widths are each letter's own, and the pairs a typesetter adjusts, and `fi` joined, are not. The font has them and they are not read.
+- **Code is set in the sans face,** since no monospace face is shipped, and is not wrapped except where a line cannot fit.
+- **The fonts are put in whole,** not cut down to the letters used, so a short book's file is about 600 KB before its words. Nothing is compressed.
+- **Not passed by a printer's checker.** No PDF/X, no colour profile, and the room at the binding is the usual one for the page count, not what a particular printer says. Check the size and margins with the printer before ordering.
+- **There is no cover and no spine.** The pages are the inside of a book. A cover, and the width of a spine from the page count, are not made. A hardcover is the same pages with a little more at the binding.
+- **No table of contents page, no copyright page, no half title.** The title page and a blank back are the front of the book. A list of chapters is in the PDF's side bar for a reader.
+- **A table is plain:** its columns are shared by what they hold, its rows are not split across pages, and the alignment of a column is not kept.
+- **The preview is the screen's drawing of the same pages.** Its letters are shaped by the window and the PDF's are placed one word at a time, so a line may differ by a hair. Pictures in the preview are a grey box with the name.
+- **A big group is slow to set.** The pages are laid out when the preview opens and when a setting changes, on the thread that draws the window.
+
 ## Export as an ePub or a Word file, what is not done
 
 - **No author setting yet.** An ePub and a Word file carry the author only when one is set, and nothing sets it yet. The title is the group's name.

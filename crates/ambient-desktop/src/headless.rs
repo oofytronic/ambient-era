@@ -1020,6 +1020,15 @@ fn busy_split(app: &mut App) {
     });
 }
 
+/// A book's pages in the preview, with a long name.
+fn busy_preview(app: &mut App) {
+    busy_group_board(app);
+    app.show_group_view(None);
+    app.tag = Some("legendarium".to_owned());
+    app.refresh_shown();
+    let _ = app.update(Message::PreviewOpen(super::export_view::Subject::Group));
+}
+
 fn busy_group_outline(app: &mut App) {
     busy_group_board(app);
     app.show_group_view(Some(super::group_view::GroupView::Outline));
@@ -1085,6 +1094,7 @@ fn busy_states() -> Vec<Busy> {
         ),
         ("a group written as one page", Box::new(busy_group_edit)),
         ("a note with another beside it", Box::new(busy_split)),
+        ("a book's pages in the preview", Box::new(busy_preview)),
         ("a right-press menu in the far corner", Box::new(busy_menu)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
@@ -1123,6 +1133,8 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.leave_group_edit();
             app.reference = None;
             app.beside = None;
+            app.preview = None;
+            app.export_open = None;
             app.tag = None;
             app.cal_day = None;
             app.context = None;
@@ -1534,5 +1546,42 @@ fn a_group_written_as_one_page_knows_where_each_note_begins() {
         }
         screen.draw(&app, size);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The preview draws the pages: a spread of paper with the words of the book on it.
+#[test]
+fn the_preview_draws_a_spread_of_pages_with_words_on_them() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-preview");
+    let mut screen = Headless::new();
+    let size = Size::new(1300.0, 800.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1300.0);
+    busy_preview(&mut app);
+    assert!(app.preview.is_some());
+    let _ = app.update(Message::PreviewStep(1));
+    let shot = frame_pixels(
+        &app,
+        size,
+        Size::new(1300, 800),
+        false,
+        &mut screen.renderer,
+    );
+    // Paper is light and words are dark. The middle of the window has plenty of both.
+    let (mut paper, mut ink) = (0_usize, 0_usize);
+    for y in 150..650_usize {
+        for x in 500..1000_usize {
+            let at = (y * 1300 + x) * 4;
+            let level = u32::from(shot[at]) + u32::from(shot[at + 1]) + u32::from(shot[at + 2]);
+            if level > 700 {
+                paper += 1;
+            } else if level < 250 {
+                ink += 1;
+            }
+        }
+    }
+    assert!(paper > 20_000, "no paper is drawn: {paper}");
+    assert!(ink > 300, "no words are drawn: {ink}");
     let _ = std::fs::remove_dir_all(&dir);
 }

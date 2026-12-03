@@ -396,6 +396,74 @@ pub(super) fn store_order(
     fs::write(dir.join("order"), text).map_err(|_| "could not write the order".to_owned())
 }
 
+/// What a book is made with, kept between exports: who wrote it, the size it is printed at, and
+/// how the words are set. Not sealed and not sent. It is what was last chosen on this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct BookSettings {
+    pub author: String,
+    /// A size by its key, as `export::trim` names it.
+    pub trim: String,
+    /// The size of the text, in points.
+    pub size: f32,
+    pub justify: bool,
+    pub heads: bool,
+    pub bleed: bool,
+}
+
+impl Default for BookSettings {
+    fn default() -> Self {
+        Self {
+            author: String::new(),
+            trim: "trade".to_owned(),
+            size: 10.5,
+            justify: true,
+            heads: true,
+            bleed: false,
+        }
+    }
+}
+
+pub(super) fn load_book(dir: &Path) -> BookSettings {
+    let mut found = BookSettings::default();
+    let Ok(text) = fs::read_to_string(dir.join("book")) else {
+        return found;
+    };
+    for line in text.lines().skip(1) {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key {
+            "author" => found.author = value.chars().take(120).collect(),
+            "trim" => value.clone_into(&mut found.trim),
+            "size" => {
+                if let Ok(size) = value.parse::<f32>() {
+                    found.size = size.clamp(8.0, 16.0);
+                }
+            }
+            "justify" => found.justify = value == "yes",
+            "heads" => found.heads = value == "yes",
+            "bleed" => found.bleed = value == "yes",
+            _ => {}
+        }
+    }
+    found
+}
+
+pub(super) fn store_book(dir: &Path, settings: &BookSettings) -> Result<(), String> {
+    let yes = |on: bool| if on { "yes" } else { "no" };
+    let text = format!(
+        "v1\nauthor={}\ntrim={}\nsize={}\njustify={}\nheads={}\nbleed={}\n",
+        one_line(&settings.author),
+        one_line(&settings.trim),
+        settings.size,
+        yes(settings.justify),
+        yes(settings.heads),
+        yes(settings.bleed),
+    );
+    fs::write(dir.join("book"), text).map_err(|_| "could not write the book settings".to_owned())
+}
+
 /// How many words each group is meant to come to: a group's key, then the number. Not sealed and
 /// not sent, so it stays on this computer, like the order set by hand.
 pub(super) fn load_targets(dir: &Path) -> std::collections::BTreeMap<String, usize> {

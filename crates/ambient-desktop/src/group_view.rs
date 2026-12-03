@@ -435,6 +435,7 @@ impl App {
     /// Leave the board or the outline.
     pub(super) fn leave_group_view(&mut self) {
         self.group_view = None;
+        self.preview = None;
     }
 
     /// Leave the group written as one page.
