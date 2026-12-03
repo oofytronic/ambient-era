@@ -212,6 +212,14 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **Spec 05** (long-form creations) is drafted in [spec/05-creations.md](spec/05-creations.md). It is not normative until the owner confirms it. No vector and no client code.
 - The relay is cleartext on `127.0.0.1`. TLS to a relay is built. The introduction list is empty, and the replacement test, step 7 of [the network track](network/README.md), has not been run. No public relay exists. That test waits at the end of v0.2, with the second computer. A mailbox put limit of 10000 a minute is in the relay, in memory.
 
+## Writing a group as one page, and the note beside, what is not done
+
+- **A selection stops at the end of a note.** Writing a group as one page has one note live at a time. Text cannot be selected, cut, or dragged across two notes, and a key held down on the last row does not carry on into the next note.
+- **A click in a quiet note puts the caret at its start,** not where the click was. The note is opened and the caret is at the top.
+- **A group over 120,000 words folds the notes more than eight from the one being written,** to keep a key as quick as it is. A folded note shows its words and opens when pressed.
+- **The note beside is a reference.** It cannot be edited from beside, it has no find, and a link in it does not open. Swap puts it in the editor. It needs 800 pixels of page, so on a narrow window it is not offered, and on one that has become narrow it is kept and shown again when there is room.
+- **Two editors at once is not built.** It needs the window to hold two open notes with their own undo, find, and save.
+
 ## Synopsis, status, the board, and the outline, what is not done
 
 - **A synopsis is one line, up to 300 characters,** typed in the note's panel. It is not edited on the card or in the outline. A status is one of five words from the panel. A note that has another word, written by hand into its hidden line, keeps it and shows it, but the window cannot set one.

@@ -288,6 +288,16 @@ impl Highlighter for Live {
     }
 }
 
+/// How tall some writing is as the page draws it, `measure` wide. A note laid out and measured
+/// without being on screen, so a page of several can know where each begins.
+pub(super) fn text_height(text: &str, measure: f32) -> f32 {
+    let mut body = NoteBody::new();
+    body.load(text);
+    body.place_byte(text.len());
+    let (top, row) = body.point_at(text.len(), measure);
+    top + row
+}
+
 impl NoteBody {
     pub(super) fn new() -> Self {
         let mut body = Self {
@@ -424,6 +434,25 @@ impl NoteBody {
     }
 
     /// Puts the caret at the start of a line. Used when opening a search hit or a task.
+    /// Whether this motion, with nothing selected, has nowhere left to go in this note: left at the
+    /// very start, right at the very end, up on the first row, down on the last. `-1` is toward
+    /// the note before and `1` toward the note after, so a group written as one can step on.
+    pub(super) fn edge_step(&self, motion: text_editor::Motion, measure: f32) -> Option<isize> {
+        if self.editor.cursor().selection.is_some() {
+            return None;
+        }
+        let text = self.editor.text();
+        let caret = self.caret_byte();
+        let row = |byte: usize| self.point_at(byte, measure).0;
+        match motion {
+            text_editor::Motion::Left if caret == 0 => Some(-1),
+            text_editor::Motion::Right if caret >= text.len() => Some(1),
+            text_editor::Motion::Up if (row(caret) - row(0)).abs() < 1.0 => Some(-1),
+            text_editor::Motion::Down if (row(caret) - row(text.len())).abs() < 1.0 => Some(1),
+            _ => None,
+        }
+    }
+
     pub(super) fn place_line(&mut self, line: usize) {
         let text = self.text();
         self.place_byte(line_start(&text, line));

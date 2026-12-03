@@ -432,8 +432,14 @@ impl App {
         self.write_note(id, &title, &sealed)
     }
 
-    /// The tab the board and outline do not belong to, so a press on the tasks leaves them.
+    /// Leave the board or the outline.
     pub(super) fn leave_group_view(&mut self) {
         self.group_view = None;
+    }
+
+    /// Leave the group written as one page.
+    pub(super) fn leave_group_edit(&mut self) {
+        self.group_edit = false;
+        self.group_quiet.clear();
     }
 }

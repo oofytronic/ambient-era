@@ -34,6 +34,7 @@ mod dates;
 mod due;
 mod export;
 mod files;
+mod group_edit;
 mod group_view;
 mod habit_view;
 mod habits;
@@ -41,6 +42,7 @@ mod lane;
 mod markdown;
 mod panels;
 mod profile;
+mod split_view;
 mod table;
 mod taskmeta;
 mod zone;
@@ -441,6 +443,12 @@ struct App {
     /// The group in view as a board or an outline, instead of the note, and the number of words
     /// each group is meant to come to, kept on this computer.
     group_view: Option<GroupView>,
+    /// The group in view written as one page, and its notes as the page shows them.
+    group_edit: bool,
+    /// A note beside the one being written, to read: its id and what the page shows of it.
+    reference: Option<String>,
+    beside: Option<split_view::Beside>,
+    group_quiet: Vec<group_edit::Quiet>,
     targets: BTreeMap<String, usize>,
     target_draft: String,
     tag_draft: String,
@@ -575,6 +583,14 @@ enum Message {
     ViewGroupNote(String),
     /// The group in view as a board or an outline, or back to the note.
     ShowGroupView(Option<GroupView>),
+    /// Write the group in view as one page, or go back to one note.
+    ShowGroupEdit(bool),
+    /// Open a note beside the one being written, to read.
+    OpenBeside(String),
+    SwapBeside,
+    CloseBeside,
+    /// Make a note of the group on the page the one being written.
+    GroupOpenNote(String),
     /// The target of the group in view, as typed, and kept.
     TargetDraft(String),
     SetTarget,
@@ -1593,6 +1609,10 @@ impl App {
             status: String::new(),
             meta_menu: None,
             group_view: None,
+            group_edit: false,
+            reference: None,
+            beside: None,
+            group_quiet: Vec::new(),
             targets: BTreeMap::new(),
             target_draft: String::new(),
             tag_draft: String::new(),
@@ -1799,6 +1819,7 @@ impl App {
                 self.tag = if self.tag == tag { None } else { tag };
                 if self.tag.is_none() {
                     self.leave_group_view();
+                    self.leave_group_edit();
                 } else {
                     self.sync_target_draft();
                 }
@@ -1853,6 +1874,14 @@ impl App {
                     text_editor::Action::Click(_) | text_editor::Action::Drag(_)
                 ) {
                     return Task::none();
+                }
+                // Written as a group, a caret with nowhere left to go in this note goes on into
+                // the next one, or back into the one before.
+                if self.writing_group()
+                    && let text_editor::Action::Move(motion) = &action
+                    && let Some(step) = self.body.edge_step(*motion, self.writing_width())
+                {
+                    return self.group_step(step);
                 }
                 let structured = match &action {
                     text_editor::Action::Edit(text_editor::Edit::Enter) => {
@@ -2111,6 +2140,21 @@ impl App {
                 self.show_group_view(view);
                 Task::none()
             }
+            Message::ShowGroupEdit(on) => self.show_group_edit(on),
+            Message::OpenBeside(id) => {
+                self.open_beside(&id);
+                Task::none()
+            }
+            Message::SwapBeside => {
+                self.swap_beside();
+                Task::none()
+            }
+            Message::CloseBeside => {
+                self.reference = None;
+                self.beside = None;
+                Task::none()
+            }
+            Message::GroupOpenNote(id) => self.group_open(&id, false),
             Message::TargetDraft(words) => {
                 self.target_draft = words;
                 Task::none()
@@ -2418,6 +2462,10 @@ impl App {
                 let was_compact = self.compact();
                 let was_beside = self.side_by_side_context();
                 self.size = size;
+                // The notes of a group written as one are as tall as the width makes them.
+                if self.group_edit {
+                    self.rebuild_group_quiet();
+                }
                 // A graph packed for a very different shape of window is packed again.
                 if let Some(graph) = &self.graph {
                     let want = self.graph_aspect();
@@ -3246,6 +3294,7 @@ impl App {
             }
             Message::ToggleDeleted => {
                 self.leave_group_view();
+                self.leave_group_edit();
                 self.deleted_open = !self.deleted_open;
                 self.graph_open = false;
                 self.graph = None;
@@ -3263,6 +3312,7 @@ impl App {
             }
             Message::ToggleHistory => {
                 self.leave_group_view();
+                self.leave_group_edit();
                 self.history_open = !self.history_open;
                 self.deleted_open = false;
                 self.graph_open = false;
@@ -3309,6 +3359,7 @@ impl App {
             Message::Restored(result) => self.finish_restore(result),
             Message::ToggleGraph => {
                 self.leave_group_view();
+                self.leave_group_edit();
                 self.deleted_open = false;
                 self.graph_open = !self.graph_open;
                 self.graph_cam = GraphCam::default();
@@ -4485,6 +4536,7 @@ impl App {
         let mut hub = row![
             ghost_label("Board", Message::ShowGroupView(Some(GroupView::Board))),
             ghost_label("Outline", Message::ShowGroupView(Some(GroupView::Outline))),
+            ghost_label("Write as one", Message::ShowGroupEdit(true)),
             ghost_label(
                 "View the group's note",
                 Message::ViewGroupNote(tag.to_owned()),
@@ -6999,6 +7051,11 @@ impl App {
                 "Rows with synopsis and status",
                 Message::ShowGroupView(Some(GroupView::Outline)),
             ));
+            actions.push((
+                "Write this group as one page",
+                "Every note, one after another",
+                Message::ShowGroupEdit(true),
+            ));
         }
         if let Some(group) = &self.tag {
             actions.push((
@@ -7013,6 +7070,14 @@ impl App {
         let query = self.palette.as_deref().unwrap_or("");
         let mut actions = Self::fixed_actions();
         self.group_actions(&mut actions);
+        if self.reference.is_some() {
+            actions.push((
+                "Swap the note beside with this one",
+                "Split view",
+                Message::SwapBeside,
+            ));
+            actions.push(("Close the note beside", "Split view", Message::CloseBeside));
+        }
         if self.selected.is_some() {
             actions.push((
                 "Print this note or save it as PDF",
@@ -9092,7 +9157,23 @@ impl App {
 
     fn show_note(&mut self, id: &str) {
         self.meta_menu = None;
+        // The note being opened is not also beside.
+        if self.reference.as_deref() == Some(id) {
+            self.reference = None;
+            self.beside = None;
+        }
         self.leave_group_view();
+        // A note outside the group takes the page away from the group written as one.
+        if self.group_edit {
+            let inside = self.tag.as_ref().is_some_and(|tag| {
+                self.catalog
+                    .iter()
+                    .any(|note| note.id == id && in_group(&note.tags, tag))
+            });
+            if !inside {
+                self.leave_group_edit();
+            }
+        }
         self.remember_place();
         self.history_open = false;
         self.deleted_open = false;
@@ -9158,6 +9239,7 @@ impl App {
     fn clear_editor(&mut self) {
         self.meta_menu = None;
         self.leave_group_view();
+        self.leave_group_edit();
         self.older = None;
         self.version_wait = None;
         self.send_open = false;
@@ -9660,6 +9742,10 @@ impl App {
         self.group_edges = side.group_edges;
         self.group_out = side.group_out;
         self.group_pairs = side.group_pairs;
+        self.refresh_beside();
+        if self.group_edit {
+            self.rebuild_group_quiet();
+        }
         self.group_links_to = side.group_links_to;
         self.group_backlinks = side.group_backlinks;
         self.cached_backlinks = side.backlinks;
@@ -10532,7 +10618,13 @@ impl App {
 
     /// The writing column. It grows with the middle pane, and stops at a readable measure.
     fn writing_column(&self) -> f32 {
-        self.pane_inner().min(self.writing.width.px())
+        // Beside another note the writing has a half of the page.
+        let room = if self.split_open() {
+            (self.pane_inner() - split_view::SPLIT_GAP) / 2.0
+        } else {
+            self.pane_inner()
+        };
+        room.min(self.writing.width.px())
     }
 
     /// Where a paragraph wraps. A little inside the column, so the scrollbar is not the margin.
@@ -11359,13 +11451,10 @@ impl App {
     }
 
     fn note_reveal(&mut self) -> Task<Message> {
-        let y = (self.body.reveal(self.writing_width()) - 72.0).max(0.0);
+        let top = self.body.reveal(self.writing_width());
         Task::batch([
             iced::widget::operation::focus(iced::widget::Id::new("note-body")),
-            iced::widget::operation::scroll_to(
-                iced::widget::Id::new("note-scroll"),
-                iced::widget::operation::AbsoluteOffset { x: 0.0, y },
-            ),
+            self.scroll_to_caret(top),
         ])
     }
 
@@ -11443,6 +11532,8 @@ impl App {
                 .align_y(iced::Alignment::Center),
             );
             page = page.push(self.read_pages(chapters));
+        } else if self.writing_group() {
+            page = self.group_page(page);
         } else {
             let focused = self.focused();
             if focused {
@@ -11492,7 +11583,11 @@ impl App {
             );
             page = page.push(self.note_media());
         }
-        self.writing_frame(page)
+        let framed = self.writing_frame(page);
+        if self.split_open() {
+            return self.with_beside(framed);
+        }
+        framed
     }
 
     fn writing_frame<'a>(&self, page: iced::widget::Column<'a, Message>) -> Element<'a, Message> {
@@ -12242,6 +12337,7 @@ impl App {
             self.reading = false;
             return;
         }
+        self.leave_group_edit();
         let Some(group) = self.tag.clone() else {
             return;
         };
@@ -12358,14 +12454,7 @@ impl App {
         };
         let focus = iced::widget::operation::focus(iced::widget::Id::new("note-body"));
         if let Some(top) = jump {
-            let y = (top - 72.0).max(0.0);
-            return Task::batch([
-                focus,
-                iced::widget::operation::scroll_to(
-                    iced::widget::Id::new("note-scroll"),
-                    iced::widget::operation::AbsoluteOffset { x: 0.0, y },
-                ),
-            ]);
+            return Task::batch([focus, self.scroll_to_caret(top)]);
         }
         focus
     }
@@ -20917,6 +21006,145 @@ mod app_tests {
         assert_eq!(cycled.synopsis, "About Chapter 1.", "the synopsis is kept");
         let _ = app.update(Message::Select(ids[0].clone()));
         assert!(app.group_view.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_is_written_as_one_page_and_the_caret_steps_from_one_note_to_the_next() {
+        use iced::widget::text_editor::{Action, Edit, Motion};
+        let _turn = one_at_a_time();
+        let dir = folder("group-edit");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let mut ids = Vec::new();
+        for (title, words) in [
+            ("One", "first words"),
+            ("Two", "second words"),
+            ("Three", "third"),
+        ] {
+            let (id, _) = write_snapshot(
+                &dir,
+                None,
+                title,
+                &ambient_cli::join_note_tags(words, &["Novel".to_owned()]),
+            )
+            .expect("note");
+            ids.push(id);
+        }
+        let (outside, _) = write_snapshot(&dir, None, "Elsewhere", "somewhere else").expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        // It needs a group in view.
+        let _ = app.update(Message::ShowGroupEdit(true));
+        assert!(!app.group_edit);
+        let _ = app.update(Message::PickTag(Some("novel".to_owned())));
+        let _ = app.update(Message::ShowGroupEdit(true));
+        assert!(app.writing_group());
+        assert_eq!(
+            app.selected.as_deref(),
+            Some(ids[0].as_str()),
+            "it starts at the first"
+        );
+        assert_eq!(app.group_quiet.len(), 3);
+        // The order is by title: One, Three, Two.
+        let ids: Vec<String> = app.group_quiet.iter().map(|each| each.id.clone()).collect();
+        drop(app.view());
+        // A key in the note being written goes to it, and what was written is on the page when
+        // the caret has moved on, before it is saved.
+        let end = app.body.text().len();
+        app.body.place_byte(end);
+        let _ = app.update(Message::BodyEdited(Action::Edit(Edit::Insert('!'))));
+        assert_eq!(app.body.text(), "first words!");
+        // The end of the note: right goes on into the next, at its start.
+        let _ = app.update(Message::BodyEdited(Action::Move(Motion::Right)));
+        assert_eq!(app.selected.as_deref(), Some(ids[1].as_str()));
+        assert_eq!(app.body.caret_byte(), 0);
+        let first = app
+            .group_quiet
+            .iter()
+            .find(|each| each.id == ids[0])
+            .expect("first");
+        assert_eq!(
+            first.prose, "first words!",
+            "what was written is still on the page"
+        );
+        drop(app.view());
+        // The start of the note: left goes back to the end of the one before.
+        let _ = app.update(Message::BodyEdited(Action::Move(Motion::Left)));
+        assert_eq!(app.selected.as_deref(), Some(ids[0].as_str()));
+        assert_eq!(app.body.caret_byte(), app.body.text().len());
+        assert_eq!(app.body.text(), "first words!");
+        // Not at an edge, a motion is the editor's. Past the last note there is nowhere to go.
+        app.body.place_byte(3);
+        let _ = app.update(Message::BodyEdited(Action::Move(Motion::Left)));
+        assert_eq!(app.selected.as_deref(), Some(ids[0].as_str()));
+        let _ = app.update(Message::GroupOpenNote(ids[2].clone()));
+        app.body.place_byte(app.body.text().len());
+        let _ = app.update(Message::BodyEdited(Action::Move(Motion::Down)));
+        assert_eq!(
+            app.selected.as_deref(),
+            Some(ids[2].as_str()),
+            "the last note"
+        );
+        // A note outside the group takes the page away from it.
+        let _ = app.update(Message::Select(outside));
+        assert!(!app.group_edit && app.group_quiet.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_note_can_be_read_beside_the_one_being_written_and_swapped_in() {
+        let _turn = one_at_a_time();
+        let dir = folder("split");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::Resized(iced::Size::new(1500.0, 900.0)));
+        let (a, _) = write_snapshot(&dir, None, "Writing", "being written").expect("note");
+        let (b, _) =
+            write_snapshot(&dir, None, "Reference", "to look at\n\nsecond line").expect("note");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        app.show_note(&a);
+        let whole = app.writing_column();
+        // Opening the one being written beside itself says no.
+        let _ = app.update(Message::OpenBeside(a.clone()));
+        assert!(app.reference.is_none());
+        let _ = app.update(Message::OpenBeside(b.clone()));
+        assert_eq!(app.reference.as_deref(), Some(b.as_str()));
+        assert!(app.split_open());
+        assert_eq!(
+            app.beside.as_ref().map(|each| each.prose.as_str()),
+            Some("to look at\n\nsecond line")
+        );
+        // The writing has a half of the page, and the page draws.
+        assert!(
+            app.writing_column() < whole,
+            "{} against {whole}",
+            app.writing_column()
+        );
+        drop(app.view());
+        // What is written and not yet saved is what the other side shows when they swap.
+        app.body.place_byte(app.body.text().len());
+        let _ = app.update(Message::BodyEdited(
+            iced::widget::text_editor::Action::Edit(iced::widget::text_editor::Edit::Insert('!')),
+        ));
+        let _ = app.update(Message::SwapBeside);
+        assert_eq!(app.selected.as_deref(), Some(b.as_str()));
+        assert_eq!(app.reference.as_deref(), Some(a.as_str()));
+        assert_eq!(
+            app.beside.as_ref().map(|each| each.prose.as_str()),
+            Some("being written!")
+        );
+        drop(app.view());
+        // Opening the note beside in the editor by any other way takes it from beside.
+        let _ = app.update(Message::Select(a.clone()));
+        assert!(app.reference.is_none() && app.beside.is_none());
+        // Too narrow for two, it is not offered and the page is whole.
+        let _ = app.update(Message::Resized(iced::Size::new(900.0, 900.0)));
+        let _ = app.update(Message::OpenBeside(b.clone()));
+        assert!(app.reference.is_none());
+        let _ = app.update(Message::Resized(iced::Size::new(1500.0, 900.0)));
+        let _ = app.update(Message::OpenBeside(b));
+        let _ = app.update(Message::CloseBeside);
+        assert!(app.reference.is_none() && !app.split_open());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

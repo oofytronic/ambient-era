@@ -997,6 +997,29 @@ fn busy_group_board(app: &mut App) {
     app.show_group_view(Some(super::group_view::GroupView::Board));
 }
 
+/// A group written as one page, with long notes and a long title.
+fn busy_group_edit(app: &mut App) {
+    busy_group_board(app);
+    app.show_group_view(None);
+    let _ = app.update(Message::ShowGroupEdit(true));
+}
+
+/// A note written with another beside it, both long.
+fn busy_split(app: &mut App) {
+    busy_group_board(app);
+    app.show_group_view(None);
+    app.tag = None;
+    app.reference = Some("n3".to_owned());
+    let _ = app.update(Message::ShowNotes);
+    app.body
+        .load(&"A long paragraph of the note being written. ".repeat(40));
+    app.beside = Some(super::split_view::Beside {
+        id: "n3".to_owned(),
+        title: "A note with a rather long title that is read beside the writing".to_owned(),
+        prose: "A long paragraph of the note read beside. ".repeat(60),
+    });
+}
+
 fn busy_group_outline(app: &mut App) {
     busy_group_board(app);
     app.show_group_view(Some(super::group_view::GroupView::Outline));
@@ -1060,6 +1083,8 @@ fn busy_states() -> Vec<Busy> {
             "a group as an outline, with many notes",
             Box::new(busy_group_outline),
         ),
+        ("a group written as one page", Box::new(busy_group_edit)),
+        ("a note with another beside it", Box::new(busy_split)),
         ("a right-press menu in the far corner", Box::new(busy_menu)),
         ("settings with many personal words", Box::new(busy_spelling)),
         ("the welcome backup step", Box::new(busy_welcome)),
@@ -1095,6 +1120,9 @@ fn the_busy_screens_do_not_run_past_the_right_edge_at_any_width() {
             app.habits_note_open = false;
             app.cal_mode = super::calendar::CalMode::Month;
             app.group_view = None;
+            app.leave_group_edit();
+            app.reference = None;
+            app.beside = None;
             app.tag = None;
             app.cal_day = None;
             app.context = None;
@@ -1449,6 +1477,62 @@ fn the_tag_and_link_dropdowns_in_the_note_bar_are_drawn_when_open() {
             .count();
         assert!(differ > 500, "{kind:?} draws no card: {differ}");
         let _ = app.update(Message::CloseMetaMenu);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A group written as one page knows where each note begins, so the scroll can go to the caret.
+/// The offset it works out is the real distance down the page, found by laying the page out.
+#[test]
+fn a_group_written_as_one_page_knows_where_each_note_begins() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-group-edit");
+    let mut screen = Headless::new();
+    let size = Size::new(1200.0, 800.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1200.0);
+    let para = "A paragraph of words that is long enough to wrap around the page more than once, \
+        and another sentence so it wraps a few more times before it stops.";
+    let mut ids = Vec::new();
+    for n in 0..6 {
+        let body = ambient_cli::join_note_tags(
+            &format!(
+                "# Heading {n}\n\n{para}\n\n- one\n- two\n\n{}",
+                para.repeat(n + 1)
+            ),
+            &["Novel/Part 1".to_owned()],
+        );
+        let (id, _) =
+            super::write_snapshot(&dir, None, &format!("Chapter {n}"), &body).expect("note");
+        ids.push(id);
+    }
+    app.adopt_open_book(ambient_cli::Notebook::open(&dir).expect("open"));
+    let _ = app.update(Message::PickTag(Some("novel".to_owned())));
+    let _ = app.update(Message::ShowGroupEdit(true));
+    for active in [0_usize, 2, 5] {
+        let _ = app.update(Message::GroupOpenNote(ids[active].clone()));
+        assert_eq!(app.selected.as_deref(), Some(ids[active].as_str()));
+        let (_, scrollers) = screen.layout(&app, size);
+        let content = scrollers
+            .iter()
+            .filter(|area| area.width > 650.0)
+            .map(|area| area.height)
+            .fold(0.0_f32, f32::max);
+        let last = app.group_quiet.last().expect("the last note");
+        // Where the last note begins, and how tall it is, make the whole page.
+        let page = if active == 5 {
+            // The editor's own height is the last of it, so use what is before it.
+            None
+        } else {
+            Some(app.group_offset(&last.id) + 44.0 + 8.0 + last.height)
+        };
+        if let Some(page) = page {
+            assert!(
+                (page - content).abs() < 2.0,
+                "with note {active} being written the page is {content} tall and was worked out to be {page}"
+            );
+        }
+        screen.draw(&app, size);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

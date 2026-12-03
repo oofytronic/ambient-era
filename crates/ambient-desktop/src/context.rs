@@ -144,6 +144,11 @@ impl App {
                 "",
                 Message::TogglePin(id.to_owned()),
             ),
+            item(
+                "Open beside the note",
+                "To read while writing",
+                Message::OpenBeside(id.to_owned()),
+            ),
             item("Send to a chat", "", open(Message::SendNoteToChat)),
             item("Version history", "", open(Message::ToggleHistory)),
             after(item(
