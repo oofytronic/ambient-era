@@ -266,7 +266,7 @@ fn store_key(root: &[u8; 32]) -> [u8; 32] {
 
 fn random32() -> Result<[u8; 32], CliError> {
     let mut bytes = [0_u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
     Ok(bytes)
 }
 
@@ -496,7 +496,7 @@ fn wrapped_bytes(salt: &[u8; 16], nonce: &[u8; 12], sealed: &[u8]) -> Vec<u8> {
 
 fn random_n<const N: usize>() -> Result<[u8; N], CliError> {
     let mut bytes = [0_u8; N];
-    getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
     Ok(bytes)
 }
 

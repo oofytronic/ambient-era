@@ -1599,7 +1599,7 @@ fn unix_now() -> Option<u64> {
 pub fn random_name() -> Result<String, CliError> {
     use std::fmt::Write as _;
     let mut bytes = [0_u8; 8];
-    getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
     let mut out = String::with_capacity(16);
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");
@@ -1609,7 +1609,7 @@ pub fn random_name() -> Result<String, CliError> {
 
 fn random_note() -> Result<[u8; 32], CliError> {
     let mut bytes = [0_u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
     Ok(bytes)
 }
 

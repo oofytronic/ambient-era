@@ -1164,7 +1164,7 @@ fn queue_files(
                         continue;
                     }
                     let mut ikm = [0_u8; 32];
-                    getrandom::getrandom(&mut ikm)
+                    getrandom::fill(&mut ikm)
                         .map_err(|_| CliError::message("random source failed"))?;
                     let blob = seal_blob(
                         &member.encryption_key,
@@ -1345,7 +1345,7 @@ fn queue_pushes(
                 continue;
             }
             let mut ikm = [0_u8; 32];
-            getrandom::getrandom(&mut ikm)
+            getrandom::fill(&mut ikm)
                 .map_err(|_| CliError::message("random source failed"))?;
             let blob = seal_blob(&member.encryption_key, &member.mailbox, wire, &ikm)
                 .map_err(|_| CliError::message("could not seal"))?;
@@ -2056,7 +2056,7 @@ fn copy32(bytes: &[u8], start: usize) -> Result<[u8; 32], CliError> {
 
 fn random32() -> Result<[u8; 32], CliError> {
     let mut bytes = [0_u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
+    getrandom::fill(&mut bytes).map_err(|_| CliError::message("random source failed"))?;
     Ok(bytes)
 }
 
@@ -2115,7 +2115,7 @@ fn recovery_blobs(dir: &Path) -> Result<Vec<Vec<u8>>, CliError> {
             continue;
         }
         let mut ikm = [0_u8; 32];
-        getrandom::getrandom(&mut ikm).map_err(|_| CliError::message("random source failed"))?;
+        getrandom::fill(&mut ikm).map_err(|_| CliError::message("random source failed"))?;
         let sealed = seal_blob(&identity.seal_key, &identity.recovery_mailbox, &wire, &ikm);
         ikm.fill(0);
         let blob = sealed.map_err(|_| CliError::message("could not seal recovery"))?;
