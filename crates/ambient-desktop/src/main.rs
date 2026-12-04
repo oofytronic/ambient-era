@@ -4603,7 +4603,7 @@ impl App {
                         .style(list_row(false)),
                 );
             }
-            block = block.push(linked);
+            block = block.push(linked).push(hairline());
         }
         block = block.push(
             vscroll(list)

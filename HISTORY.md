@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-04 — a line between "Linked from" and a group's notes
+
+A thin line now separates the Linked from list from the notes of the group in the left panel, so the two are not read as one list.
+
 ## 2026-12-04 — five fixes from using it: Done on Today, the synopsis, a way back, the name, the graph
 
 Hide done now hides what was done today on the Today page too; it had hidden it in every other view. The synopsis and status moved out of the right panel, where nobody looked, to a third button in the note's bar, Synopsis, beside Tags and Links, with a dot when the note has one; the right panel no longer has them. A group in view now has its name at the top of the left panel, large, with its menu beside it, and a "‹ All notes" button above it to go back without pressing the group again; on a narrow window the button is at the foot of the list, by the thumb, and the name stays at the top. The banner that used to say "In group, Show all" is gone. The graph opens on the group in view. It looks at one top-level group at a time, so a group inside another opens on the one it is inside. Seen only in headless tests, not in a real window.
