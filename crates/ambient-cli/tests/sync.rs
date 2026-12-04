@@ -106,6 +106,65 @@ fn one_message_crosses() -> Result<(), String> {
 }
 
 #[test]
+fn a_reaction_is_a_hidden_message_folded_onto_the_message_it_names() -> Result<(), String> {
+    let port = spawn_relay()?;
+    let url = format!("ws://127.0.0.1:{port}");
+    let root = std::env::temp_dir().join(format!("ambient-react-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (alice, bob) = (root.join("alice"), root.join("bob"));
+    let alice_s = alice.to_string_lossy().to_string();
+    let bob_s = bob.to_string_lossy().to_string();
+    run_ok(&["init", &alice_s], "")?;
+    run_ok(&["init", &bob_s], "")?;
+    let bob_card = run_ok(&["card", &bob_s], "")?;
+    run_ok(&["talk", &alice_s, bob_card.trim()], "")?;
+    run_ok(&["say", &alice_s, "hello"], "")?;
+    run_ok(&["sync", &alice_s, &url], "")?;
+    run_ok(&["card", &bob_s], "")?;
+    run_ok(&["sync", &bob_s, &url], "")?;
+    let chats = ambient_cli::list_conversations(&bob).map_err(|e| e.to_string())?;
+    let chat = chats.first().ok_or("no chat")?.id.clone();
+    let message = ambient_cli::chat_messages_in(&bob, &chat).map_err(|e| e.to_string())?;
+    let hello = message.first().ok_or("no message")?.id.clone();
+    // Bad marks are refused.
+    for bad in ["", "two words", "100%", "123456789"] {
+        if ambient_cli::react_in(&bob, &chat, &hello, bad, true).is_ok() {
+            return Err(format!("{bad:?} was taken as a mark"));
+        }
+    }
+    ambient_cli::react_in(&bob, &chat, &hello, "★", true).map_err(|e| e.to_string())?;
+    run_ok(&["sync", &bob_s, &url], "")?;
+    run_ok(&["sync", &alice_s, &url], "")?;
+    let seen = ambient_cli::chat_messages_in(&alice, &chat).map_err(|e| e.to_string())?;
+    if seen.len() != 1 {
+        return Err(format!("a reaction showed as a message: {}", seen.len()));
+    }
+    let on = seen.first().ok_or("none")?.reactions.clone();
+    if on
+        != [ambient_cli::Reaction {
+            mark: "★".to_owned(),
+            count: 1,
+            mine: false,
+        }]
+    {
+        return Err(format!("alice sees {on:?}"));
+    }
+    if run_ok(&["hear", &alice_s], "")?.contains("ambient-react") {
+        return Err("the reaction is in the heard text".to_owned());
+    }
+    // Bob takes it back.
+    ambient_cli::react_in(&bob, &chat, &hello, "★", false).map_err(|e| e.to_string())?;
+    run_ok(&["sync", &bob_s, &url], "")?;
+    run_ok(&["sync", &alice_s, &url], "")?;
+    let after = ambient_cli::chat_messages_in(&alice, &chat).map_err(|e| e.to_string())?;
+    if !after.first().ok_or("none")?.reactions.is_empty() {
+        return Err("the reaction did not go".to_owned());
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
 fn a_third_person_joins_the_conversation() -> Result<(), String> {
     let port = spawn_relay()?;
     let url = format!("ws://127.0.0.1:{port}");

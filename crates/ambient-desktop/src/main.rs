@@ -615,6 +615,12 @@ enum Message {
     TaskFromChat(String),
     /// Put the words of a chat message into the open note, as a quotation.
     QuoteIntoNote(String),
+    /// Put a reaction on a chat message, or take yours back.
+    React {
+        id: String,
+        mark: String,
+        on: bool,
+    },
     /// Open a dropdown of the note's bar, or close it.
     ToggleMetaMenu(MetaMenu),
     CloseMetaMenu,
@@ -2225,6 +2231,10 @@ impl App {
             }
             Message::TaskFromChat(words) => self.task_from_message(&words),
             Message::QuoteIntoNote(words) => self.quote_into_note(&words),
+            Message::React { id, mark, on } => {
+                self.react(&id, &mark, on);
+                Task::none()
+            }
             Message::ToggleMetaMenu(kind) => {
                 if self.meta_menu == Some(kind) {
                     self.meta_menu = None;
@@ -8195,15 +8205,6 @@ impl App {
                 )
                 .push(ghost_label("Aa", Message::FocusBar));
         }
-        corner = corner.push(mini_button(
-            mini_handle(Mini::Focus, self.is_dark()),
-            if self.focus {
-                "Leave focus"
-            } else {
-                "Write without distractions"
-            },
-            Message::ToggleFocus,
-        ));
         if self.focused() {
             corner = corner.push(mini_button(
                 mini_handle(Mini::Lamp, self.is_dark()),
@@ -8215,6 +8216,15 @@ impl App {
                 Message::ToggleSpotlight,
             ));
         }
+        corner = corner.push(mini_button(
+            mini_handle(Mini::Focus, self.is_dark()),
+            if self.focus {
+                "Leave focus"
+            } else {
+                "Write without distractions"
+            },
+            Message::ToggleFocus,
+        ));
         stack![
             page,
             container(corner)
@@ -9782,7 +9792,7 @@ impl App {
     fn meta_card(&self, kind: MetaMenu) -> Element<'_, Message> {
         let ink = self.ink();
         if kind == MetaMenu::About {
-            return container(self.about_this_note())
+            return container(self.about_this_note("note-synopsis"))
                 .padding(10)
                 .width(300)
                 .style(card_style)
@@ -10162,7 +10172,10 @@ impl App {
             } => self.apply_version(id, title, body, current),
             lane::Done::SendFailed { text, message } => {
                 self.message = message;
-                if self.draft_editor.text().trim().is_empty() {
+                // A reaction that did not send is not put back as a draft.
+                if self.draft_editor.text().trim().is_empty()
+                    && !text.starts_with("%%ambient-react:")
+                {
                     self.draft_editor = text_editor::Content::with_text(&text);
                 }
             }
@@ -11201,6 +11214,35 @@ impl App {
         hscroll(row).height(156).into()
     }
 
+    /// The reactions on a message, as small chips under it. Pressing one gives the same, or takes
+    /// yours back.
+    fn reaction_chips(line: &ChatBubble) -> Element<'static, Message> {
+        let mut chips = row![].spacing(4);
+        for reaction in &line.reactions {
+            let label = if reaction.count > 1 {
+                format!("{} {}", reaction.mark, reaction.count)
+            } else {
+                reaction.mark.clone()
+            };
+            chips = chips.push(hover_label(
+                button(text(label).size(12))
+                    .padding([1, 7])
+                    .on_press(Message::React {
+                        id: line.id.clone(),
+                        mark: reaction.mark.clone(),
+                        on: !reaction.mine,
+                    })
+                    .style(list_row(reaction.mine)),
+                if reaction.mine {
+                    "Take your reaction back"
+                } else {
+                    "React the same"
+                },
+            ));
+        }
+        chips.into()
+    }
+
     fn chat_bubble(
         &self,
         line: &ChatBubble,
@@ -11285,11 +11327,13 @@ impl App {
         if show_who && !line.sender.is_empty() {
             stack = stack.push(speaker(&self.person_name(&line.sender), &line.sender));
         }
-        // Copy is in the message's menu: right-press it.
-        stack = stack.push(
-            mouse_area(bubble)
-                .on_right_press(Message::OpenContext(context::Target::Bubble(copy_text))),
-        );
+        // Copy and the reactions are in the message's menu: right-press it.
+        stack = stack.push(mouse_area(bubble).on_right_press(Message::OpenContext(
+            context::Target::Bubble(copy_text, line.id.clone()),
+        )));
+        if !line.reactions.is_empty() {
+            stack = stack.push(Self::reaction_chips(line));
+        }
         container(stack)
             .width(Fill)
             .align_x(if mine {
@@ -12176,7 +12220,7 @@ impl App {
 
     /// The note's synopsis, which says what it is in a line or two, and where it is in the
     /// writing. Both are kept on hidden lines of the note, so they go wherever the note goes.
-    fn about_this_note(&self) -> Element<'_, Message> {
+    fn about_this_note(&self, field: &'static str) -> Element<'_, Message> {
         let ink = self.ink();
         let mut states = row![].spacing(4);
         for name in STATUSES {
@@ -12195,7 +12239,7 @@ impl App {
         column![
             text("SYNOPSIS").size(11).color(ink.muted),
             text_input("What is this note, in a line or two?", &self.synopsis)
-                .id(iced::widget::Id::new("note-synopsis"))
+                .id(iced::widget::Id::new(field))
                 .on_input(Message::SynopsisChanged)
                 .on_submit(Message::FieldDone)
                 .padding([6, 8])
@@ -12217,6 +12261,7 @@ impl App {
     ) -> iced::widget::Column<'a, Message> {
         let ink = self.ink();
         let saved = self.selected.is_some();
+        block = block.push(self.about_this_note("panel-synopsis"));
         let mut facts = column![].spacing(10).padding([0, 8]);
         let mut shown_any = false;
         for (key, label) in NOTE_FACTS {
@@ -13210,6 +13255,26 @@ impl App {
                 self.mark_pending();
             }
             Err(err) => self.message = err.to_string(),
+        }
+    }
+
+    /// Put a reaction on a message of the open conversation, or take it back. It is sent as a hidden
+    /// message, so it reaches the others as any message does.
+    fn react(&mut self, message: &str, mark: &str, on: bool) {
+        let Some(id) = self.chat_id.clone() else {
+            return;
+        };
+        match ambient_cli::reaction_message(message, mark, on) {
+            Ok(text) => {
+                self.sync_watch();
+                self.post(lane::Job::Send {
+                    id,
+                    text,
+                    files: Vec::new(),
+                    cite: None,
+                });
+            }
+            Err(err) => self.say(&err.to_string()),
         }
     }
 
@@ -15644,6 +15709,8 @@ fn bubbles(lines: Vec<ambient_cli::ChatMessage>) -> Vec<ChatBubble> {
                 mine: line.mine,
                 sender: line.sender,
                 cite: line.cite,
+                id: line.id,
+                reactions: line.reactions,
             }
         })
         .collect()
@@ -17535,6 +17602,9 @@ struct ChatBubble {
     mine: bool,
     sender: String,
     cite: Option<String>,
+    /// The id of the message, which a reaction names.
+    id: String,
+    reactions: Vec<ambient_cli::Reaction>,
 }
 
 fn file_chip(
@@ -24182,10 +24252,26 @@ mod app_tests {
         );
         // A message, and the writing with and without words selected.
         assert_eq!(
-            labels(&mut app, Target::Bubble("hi".to_owned())),
+            labels(&mut app, Target::Bubble("hi".to_owned(), String::new())),
             ["Copy", "Make a task"],
             "no note is open to add it to"
         );
+        // A message with an id can be reacted to, and a mark already given is offered as taken back.
+        let id = "ab".repeat(32);
+        app.chat = vec![super::ChatBubble {
+            id: id.clone(),
+            reactions: vec![ambient_cli::Reaction {
+                mark: "★".to_owned(),
+                count: 2,
+                mine: true,
+            }],
+            ..chat_line("hi", None)
+        }];
+        let menu = labels(&mut app, Target::Bubble("hi".to_owned(), id));
+        assert!(menu.contains(&"React ♥".to_owned()));
+        assert!(menu.contains(&"Take back ★".to_owned()));
+        assert!(!menu.contains(&"React ★".to_owned()));
+        drop(app.view());
         app.body.load("some words here");
         app.body.place_byte(3);
         let plain = labels(&mut app, Target::Editor);
@@ -25345,6 +25431,8 @@ mod app_tests {
             mine: false,
             sender: "x".to_owned(),
             cite: cite.map(str::to_owned),
+            id: String::new(),
+            reactions: Vec::new(),
         }
     }
 

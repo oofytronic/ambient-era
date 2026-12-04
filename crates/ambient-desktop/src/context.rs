@@ -49,7 +49,8 @@ pub(super) enum Target {
     Habit(String),
     Chat(String),
     /// A message in a conversation, by its words.
-    Bubble(String),
+    /// A chat message: its words and its id.
+    Bubble(String, String),
     /// The writing, where the caret is.
     Editor,
 }
@@ -129,7 +130,7 @@ impl App {
             Target::Task { id, line } => self.task_items(id, *line),
             Target::Habit(key) => self.habit_items(key),
             Target::Chat(id) => chat_items(id),
-            Target::Bubble(words) => self.bubble_items(words),
+            Target::Bubble(words, id) => self.bubble_items(words, id),
             Target::Editor => self.editor_items(),
         }
     }
@@ -326,9 +327,51 @@ impl App {
         ]
     }
 
+    /// The marks the menu offers for a reaction, and what each means.
+    const REACTIONS: &[(&str, &str)] = &[
+        ("♥", "Love it"),
+        ("✓", "Done, or yes"),
+        ("★", "Important"),
+        ("?", "A question"),
+        ("!", "Look at this"),
+    ];
+
     /// A chat message can be copied, made a task, or put in the open note as a quotation.
-    fn bubble_items(&self, words: &str) -> Vec<Item> {
+    fn bubble_items(&self, words: &str, id: &str) -> Vec<Item> {
         let mut items = vec![item("Copy", "", Message::CopyChat(words.to_owned()))];
+        // The marks to react with: set in the text fonts, so they draw anywhere. A mark you have
+        // given is offered as taking it back.
+        let mine: Vec<&str> = self
+            .chat
+            .iter()
+            .find(|line| line.id == id)
+            .map(|line| {
+                line.reactions
+                    .iter()
+                    .filter(|reaction| reaction.mine)
+                    .map(|reaction| reaction.mark.as_str())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !id.is_empty() {
+            for (mark, name) in Self::REACTIONS {
+                let given = mine.contains(mark);
+                let label = if given {
+                    format!("Take back {mark}")
+                } else {
+                    format!("React {mark}")
+                };
+                items.push(item(
+                    &label,
+                    name,
+                    Message::React {
+                        id: id.to_owned(),
+                        mark: (*mark).to_owned(),
+                        on: !given,
+                    },
+                ));
+            }
+        }
         items.push(after(item(
             "Make a task",
             "In your tasks",

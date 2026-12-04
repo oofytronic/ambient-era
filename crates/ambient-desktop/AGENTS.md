@@ -177,3 +177,7 @@ A free place in the calendar (`free_place` in `calendar.rs`) sends `CalSlot { da
 ## Tags written in a task
 
 `taskmeta::inline_tags` reads `#tag` words from a task's words and `toggle_tag` puts one on or takes it off. `App::task_tags` is the note's tags and those, and `in_view` for `TaskView::Group` and the Groups list in the left panel use it, so grouping is the view's job. The words keep the tag. Do not add a second tag list for tasks. See ADR-0008.
+
+## Reactions
+
+`ambient_cli::react_in` and `reaction_message` make the hidden `%%ambient-react: <event id> <mark> on|off%%` message, and `chat_snap` folds those into `ChatMessage::reactions` and drops them from the text and the list of messages. The window sends one through `Job::Send`, so a failed send must not become a draft (`SendFailed` checks the prefix). `Target::Bubble` carries the message id. See ADR-0009. Do not show these lines anywhere as messages.

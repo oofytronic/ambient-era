@@ -353,6 +353,45 @@ pub struct ChatMessage {
     pub sender: String,
     /// Note id this message cites, hex. Empty when the message cites nothing.
     pub cite: Option<String>,
+    /// Id of the `msg.put` event, hex. A reaction names a message by this.
+    pub id: String,
+    /// Reactions on this message, in the order each was first given.
+    pub reactions: Vec<Reaction>,
+}
+
+/// One kind of reaction on a message: the mark, how many people gave it, and whether this
+/// folder's contact card is one of them.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Reaction {
+    /// The mark: a short word or symbol, at most 8 characters.
+    pub mark: String,
+    /// How many people have given it.
+    pub count: usize,
+    /// Whether this folder's contact card is one of them.
+    pub mine: bool,
+}
+
+/// The text of the hidden message that puts a reaction on a message or takes it off, to be sent
+/// like any message. The window sends it through its own queue.
+///
+/// # Errors
+///
+/// Returns [`CliError`] when `message` is not an event id or the mark is not allowed, as for
+/// [`react_in`].
+pub fn reaction_message(message: &str, mark: &str, on: bool) -> Result<String, CliError> {
+    sync::reaction_text(message, mark, on)
+}
+
+/// Put a reaction on a message, or take yours off. A reaction is a hidden message in the
+/// conversation (see ADR-0009), so it syncs like any other and shows nowhere as a message.
+///
+/// # Errors
+///
+/// Returns [`CliError`] when the conversation does not exist, `message` is not an event id, or the
+/// mark is empty, longer than 8 characters, or has a space or a `%` in it.
+pub fn react_in(dir: &Path, id: &str, message: &str, mark: &str, on: bool) -> Result<(), CliError> {
+    let text = sync::reaction_text(message, mark, on)?;
+    sync::say_in(dir, id, &text)
 }
 
 /// Message texts in one conversation, oldest first.

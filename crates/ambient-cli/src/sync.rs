@@ -857,6 +857,92 @@ pub(crate) fn say_citing(
     ))
 }
 
+/// The text of the hidden message that is a reaction: `%%ambient-react: <message id> <mark> on%%`,
+/// or `off` to take it back.
+pub(crate) fn reaction_text(message: &str, mark: &str, on: bool) -> Result<String, CliError> {
+    let id_ok = message.len() == 64 && message.bytes().all(|b| b.is_ascii_hexdigit());
+    let mark_ok = !mark.is_empty()
+        && mark.chars().count() <= 8
+        && !mark.chars().any(|c| c.is_whitespace() || c == '%');
+    if !id_ok || !mark_ok {
+        return Err(CliError::message("that is not a reaction"));
+    }
+    Ok(format!(
+        "%%ambient-react: {} {mark} {}%%",
+        message.to_ascii_lowercase(),
+        if on { "on" } else { "off" }
+    ))
+}
+
+/// A reaction read from a message's text: the message id, the mark, and on or off.
+fn read_reaction(text: &str) -> Option<(String, String, bool)> {
+    let inner = text
+        .trim()
+        .strip_prefix("%%ambient-react:")?
+        .strip_suffix("%%")?;
+    let mut parts = inner.split_whitespace();
+    let (id, mark, state) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let on = match state {
+        "on" => true,
+        "off" => false,
+        _ => return None,
+    };
+    Some((id.to_ascii_lowercase(), mark.to_owned(), on))
+}
+
+/// The messages that are shown, each with the reactions given to it. A reaction names a message
+/// that is in the log, from the same person once per mark, the last word being the one that
+/// stands. One that names nothing here is dropped. Reaction lines are never shown as messages.
+fn fold_reactions(lines: &[ChatLine], me: &[u8; 32]) -> Vec<crate::ChatMessage> {
+    // (message id, mark, sender) -> on, and the marks in the order first given.
+    let mut state: HashMap<(String, String, [u8; 32]), bool> = HashMap::new();
+    let mut order: Vec<(String, String)> = Vec::new();
+    for line in lines {
+        if let Some((id, mark, on)) = read_reaction(&line.text) {
+            if !order.iter().any(|(a, b)| *a == id && *b == mark) {
+                order.push((id.clone(), mark.clone()));
+            }
+            state.insert((id, mark, line.sender), on);
+        }
+    }
+    let mut out = Vec::new();
+    for line in lines {
+        if read_reaction(&line.text).is_some() {
+            continue;
+        }
+        let id = hex_id(&line.event_id.0);
+        let reactions = order
+            .iter()
+            .filter(|(target, _)| *target == id)
+            .filter_map(|(_, mark)| {
+                let who: Vec<&[u8; 32]> = state
+                    .iter()
+                    .filter(|((t, m, _), on)| *t == id && m == mark && **on)
+                    .map(|((_, _, sender), _)| sender)
+                    .collect();
+                (!who.is_empty()).then(|| crate::Reaction {
+                    mark: mark.clone(),
+                    count: who.len(),
+                    mine: who.iter().any(|sender| **sender == *me),
+                })
+            })
+            .collect();
+        out.push(crate::ChatMessage {
+            text: line.text.clone(),
+            unix_ms: line.unix_ms,
+            mine: line.sender == *me,
+            sender: hex_id(&line.sender),
+            cite: line.cite.map(|note| hex_id(&note)),
+            id,
+            reactions,
+        });
+    }
+    out
+}
+
 pub(crate) fn hear(dir: &Path) -> Result<String, CliError> {
     match sole_conversation(dir) {
         Ok(id) => hear_in(dir, &id),
@@ -1639,17 +1725,12 @@ fn chat_snap(dir: &Path) -> Result<ChatSnap, CliError> {
             format!("Person {other}")
         };
         let mut body = String::new();
-        let mut lines = Vec::new();
         for line in &view.messages {
-            push_line(&mut body, line);
-            lines.push(crate::ChatMessage {
-                text: line.text.clone(),
-                unix_ms: line.unix_ms,
-                mine: line.sender == slot.card.signing_key,
-                sender: hex_id(&line.sender),
-                cite: line.cite.map(|id| hex_id(&id)),
-            });
+            if read_reaction(&line.text).is_none() {
+                push_line(&mut body, line);
+            }
         }
+        let lines = fold_reactions(&view.messages, &slot.card.signing_key);
         listed.push(ListedChat {
             id: id.clone(),
             label,
