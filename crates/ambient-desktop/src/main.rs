@@ -4600,38 +4600,118 @@ impl App {
             .into()
     }
 
-    /// What a group in view offers under the list: its own note, and the tasks written in it.
+    /// One button of the group's tools: its picture over a few words, so each can be told from the
+    /// others at a glance, with a longer line when it is pointed at.
+    fn tool_tile(
+        &self,
+        icon: Mini,
+        label: String,
+        hint: &'static str,
+        message: Message,
+        on: bool,
+    ) -> Element<'static, Message> {
+        let ink = self.ink();
+        let face = button(
+            column![
+                iced_image::Image::new(mini_handle(icon, self.is_dark()))
+                    .width(20)
+                    .height(20),
+                text(label)
+                    .size(11)
+                    .color(if on { ink.text } else { ink.muted })
+                    .width(Fill)
+                    .align_x(iced::alignment::Horizontal::Center),
+            ]
+            .spacing(3)
+            .align_x(iced::Alignment::Center)
+            .width(Fill),
+        )
+        .width(iced::Length::FillPortion(1))
+        .padding([6, 2])
+        .on_press(message)
+        .style(list_row(on));
+        hover_label(face, hint)
+    }
+
+    /// What a group in view offers under the list, in two rows of buttons with a picture each:
+    /// how to look at it, and what belongs to it.
     fn group_hub(&self, tag: &str) -> Element<'_, Message> {
+        let ink = self.ink();
         let words = self.group_words(tag);
-        let mut hub = row![
-            ghost_label("Board", Message::ShowGroupView(Some(GroupView::Board))),
-            ghost_label("Outline", Message::ShowGroupView(Some(GroupView::Outline))),
-            ghost_label("Write as one", Message::ShowGroupEdit(true)),
-            ghost_label(
-                "View the group's note",
-                Message::ViewGroupNote(tag.to_owned()),
-            ),
-            text(format!(
-                "{} {}",
-                group_view::thousands(words),
-                if words == 1 { "word" } else { "words" }
-            ))
-            .size(12)
-            .color(self.ink().muted),
-        ]
-        .spacing(4)
-        .align_y(iced::Alignment::Center);
+        let notes = self.group_notes(tag).len();
         let open = self.open_tasks_in_group(tag);
-        if open > 0 {
-            hub = hub.push(ghost_label_owned(
-                format!("{open} open {}", if open == 1 { "task" } else { "tasks" }),
-                Message::Chain(vec![
-                    Message::ShowTaskMode(TaskMode::List),
-                    Message::ShowTaskView(TaskView::Group(tag.to_owned())),
-                ]),
-            ));
-        }
-        hub.wrap().vertical_spacing(2).into()
+        let said = format!(
+            "{notes} {} \u{00B7} {} {}",
+            if notes == 1 { "note" } else { "notes" },
+            group_view::thousands(words),
+            if words == 1 { "word" } else { "words" }
+        );
+        let tasks_label = if open == 0 {
+            "Tasks".to_owned()
+        } else {
+            format!("{open} open")
+        };
+        let tasks = Message::Chain(vec![
+            Message::ShowTaskMode(TaskMode::List),
+            Message::ShowTaskView(TaskView::Group(tag.to_owned())),
+        ]);
+        let heading = |words: &'static str| text(words).size(11).color(ink.muted);
+        column![
+            text(said).size(12).color(ink.muted),
+            heading("LOOK AT IT"),
+            row![
+                self.tool_tile(
+                    Mini::Board,
+                    "Board".to_owned(),
+                    "Index cards with a synopsis and a status",
+                    Message::ShowGroupView(Some(GroupView::Board)),
+                    self.group_view == Some(GroupView::Board),
+                ),
+                self.tool_tile(
+                    Mini::Outline,
+                    "Outline".to_owned(),
+                    "Rows with the synopsis, status, and words",
+                    Message::ShowGroupView(Some(GroupView::Outline)),
+                    self.group_view == Some(GroupView::Outline),
+                ),
+                self.tool_tile(
+                    Mini::Pages,
+                    "Write".to_owned(),
+                    "Write every note in the group as one page",
+                    Message::ShowGroupEdit(true),
+                    self.writing_group(),
+                ),
+            ]
+            .spacing(4),
+            heading("THIS GROUP"),
+            row![
+                self.tool_tile(
+                    Mini::Note,
+                    "Note".to_owned(),
+                    "The group's own note, with what it links to",
+                    Message::ViewGroupNote(tag.to_owned()),
+                    false,
+                ),
+                self.tool_tile(
+                    Mini::Check,
+                    tasks_label,
+                    "The tasks written in this group's notes",
+                    tasks,
+                    false,
+                ),
+                self.tool_tile(
+                    Mini::Export,
+                    "Export".to_owned(),
+                    "As an ePub, a Word file, a PDF book, or a web page",
+                    Message::ExportOpen(export_view::Subject::Group),
+                    false,
+                ),
+            ]
+            .spacing(4),
+        ]
+        .spacing(6)
+        .width(Fill)
+        .into()
     }
 
     /// A group in the list: a handle to fold it, its name, and how many notes are in it. The
@@ -18883,6 +18963,12 @@ enum Mini {
     Send,
     Lamp,
     More,
+    Board,
+    Outline,
+    Pages,
+    Note,
+    Check,
+    Export,
 }
 
 fn mini_button(
@@ -18899,7 +18985,7 @@ fn mini_button(
 
 fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
     use std::sync::OnceLock;
-    static HANDLES: OnceLock<[iced_image::Handle; 28]> = OnceLock::new();
+    static HANDLES: OnceLock<[iced_image::Handle; 40]> = OnceLock::new();
     let handles = HANDLES.get_or_init(|| {
         let ink = [0xED, 0xEA, 0xDE];
         let day = [0x1C, 0x19, 0x17];
@@ -18932,6 +19018,18 @@ fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
             iced_image::Handle::from_bytes(icon_png(day, lamp_ink)),
             iced_image::Handle::from_bytes(icon_png(ink, more_ink)),
             iced_image::Handle::from_bytes(icon_png(day, more_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, board_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, board_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, outline_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, outline_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, pages_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, pages_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, note_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, note_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, check_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, check_ink)),
+            iced_image::Handle::from_bytes(icon_png(ink, export_ink)),
+            iced_image::Handle::from_bytes(icon_png(day, export_ink)),
         ]
     });
     let index = match kind {
@@ -18949,6 +19047,12 @@ fn mini_handle(kind: Mini, dark: bool) -> iced_image::Handle {
         Mini::Send => 22,
         Mini::Lamp => 24,
         Mini::More => 26,
+        Mini::Board => 28,
+        Mini::Outline => 30,
+        Mini::Pages => 32,
+        Mini::Note => 34,
+        Mini::Check => 36,
+        Mini::Export => 38,
     } + usize::from(!dark);
     handles
         .get(index)
@@ -19026,6 +19130,60 @@ fn more_ink(dx: f64, dy: f64) -> bool {
     [-14.0, 0.0, 14.0]
         .iter()
         .any(|at| (dx - at).hypot(dy) < 4.6)
+}
+
+/// Four index cards: the board.
+fn board_ink(dx: f64, dy: f64) -> bool {
+    (4.0..=17.0).contains(&dx.abs()) && (4.0..=17.0).contains(&dy.abs())
+}
+
+/// Three lines, each with a dot before it: the outline.
+fn outline_ink(dx: f64, dy: f64) -> bool {
+    [-13.0, 0.0, 13.0].iter().any(|at| {
+        (dy - at).abs() < 2.6 && ((-3.0..=19.0).contains(&dx) || (dx + 16.0).hypot(dy - at) < 3.6)
+    })
+}
+
+/// A page with a second behind it: a group written as one.
+fn pages_ink(dx: f64, dy: f64) -> bool {
+    let outline = |x0: f64, x1: f64, y0: f64, y1: f64| {
+        let inside = (x0..=x1).contains(&dx) && (y0..=y1).contains(&dy);
+        let within = (x0 + 3.2..=x1 - 3.2).contains(&dx) && (y0 + 3.2..=y1 - 3.2).contains(&dy);
+        inside && !within
+    };
+    // The page in front hides the corner of the one behind it.
+    let front = (-6.0..=18.0).contains(&dx) && (-8.0..=19.0).contains(&dy);
+    outline(-6.0, 18.0, -8.0, 19.0) || (outline(-18.0, 10.0, -19.0, 11.0) && !front)
+}
+
+/// A page with a few lines on it: a note.
+fn note_ink(dx: f64, dy: f64) -> bool {
+    let (x, y) = (dx.abs(), dy);
+    let edge = (12.0..15.5).contains(&x) && (-19.0..=19.0).contains(&y);
+    let rim = x <= 15.5 && ((-19.0..-15.6).contains(&y) || (15.6..=19.0).contains(&y));
+    let lines = x < 8.0 && [-5.0, 3.0, 11.0].iter().any(|at| (y - at).abs() < 1.7);
+    edge || rim || lines
+}
+
+/// A box with a tick in it: a task.
+fn check_ink(dx: f64, dy: f64) -> bool {
+    let (x, y) = (dx.abs(), dy.abs());
+    let on_edge = x.max(y) <= 18.0 && x.max(y) >= 14.6;
+    let near = |a: (f64, f64), b: (f64, f64)| {
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let along = (((dx - a.0) * vx + (dy - a.1) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
+        (dx - (a.0 + vx * along)).hypot(dy - (a.1 + vy * along)) < 2.4
+    };
+    on_edge || near((-8.0, 1.0), (-2.0, 8.0)) || near((-2.0, 8.0), (9.0, -7.0))
+}
+
+/// An arrow leaving a tray: export.
+fn export_ink(dx: f64, dy: f64) -> bool {
+    let shaft = dx.abs() < 2.4 && (-9.0..=7.0).contains(&dy);
+    let head = (-19.0..-5.0).contains(&dy) && dx.abs() < (dy + 19.0) * 0.75;
+    let tray_floor = (13.0..16.6).contains(&dy) && dx.abs() <= 17.0;
+    let tray_side = dx.abs() > 13.6 && dx.abs() <= 17.0 && (5.0..=16.6).contains(&dy);
+    shaft || head || tray_floor || tray_side
 }
 
 /// A cross: add.

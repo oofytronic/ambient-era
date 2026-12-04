@@ -1585,3 +1585,33 @@ fn the_preview_draws_a_spread_of_pages_with_words_on_them() {
     assert!(ink > 300, "no words are drawn: {ink}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn group_hub_draws_labelled_tiles_in_both_themes() {
+    let _turn = super::tests_support::one_at_a_time();
+    let (mut app, dir) = app_in("headless-hub");
+    let mut screen = Headless::new();
+    let size = Size::new(1300.0, 800.0);
+    let _ = app.update(Message::Resized(size));
+    wide_or_not(&mut app, 1300.0);
+    busy_group_board(&mut app);
+    let mut shots = Vec::new();
+    for dark in [true, false] {
+        app.appearance = if dark {
+            super::profile::Appearance::Dark
+        } else {
+            super::profile::Appearance::Light
+        };
+        shots.push(frame_pixels(
+            &app,
+            size,
+            Size::new(1300, 800),
+            false,
+            &mut screen.renderer,
+        ));
+    }
+    // The two themes must differ, and neither may be blank.
+    assert_ne!(shots.first(), shots.get(1));
+    assert!(shots.iter().all(|s| s.iter().any(|b| *b != s[0])));
+    let _ = std::fs::remove_dir_all(&dir);
+}
