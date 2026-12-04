@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — crypto crates bumped, Tab indents, versions get names, a group keeps research files
+
+The owner asked for the crypto bumps to be redone against `test`: `sha2`, `hkdf`, `chacha20poly1305`, `ed25519-dalek`, and `getrandom` are on their new major versions, with every test and vector passing and one rename (`getrandom::fill`). [ADR-0011](docs/adr/0011-crypto-dependency-bumps.md). Licensing is deferred to the Mac version. Tab in a paragraph now indents it with an em space: a space or tab would make Markdown read it as code, and an em space does not. A version of a note can be named, and any version can be set beside the note as it is now, line by line; the names are kept on this computer. A group has a Research page of files copied into the notebook folder, also kept on this computer. No wire format changed.
+
 ## 2026-12-06 — the board is dragged, a card takes a synopsis, shadows are shallower, Hide done is kept
 
 A card on the board and a row in the outline have a handle. Dragging it onto another puts the note beside that one, and the order is the same one the notes list keeps, for the whole group. Pressing the synopsis on a card writes it in a field, and Enter keeps it in the note's own hidden line, so the note's panel reads the same words. Opening a note or leaving the board also keeps it. The shadow of cards and boxes is smaller and shallower (2px down, 6px blur), and the pass card's likewise. Show done or Hide done on the Tasks tab is kept in the profile and read when the window opens; an older profile shows done tasks as before. No format changed.

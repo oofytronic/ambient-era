@@ -72,6 +72,66 @@ pub(super) fn store_for_note(root: &Path, source: &Path) -> Result<String, Strin
     }
 }
 
+/// Copies a file into the notebook's research folder, and returns the name it is kept under and
+/// the name it is shown by. The original is not touched, and a file is never replaced.
+pub(super) fn store_research(root: &Path, source: &Path) -> Result<(String, String), String> {
+    let meta = std::fs::metadata(source).map_err(|_| "That file could not be read.".to_owned())?;
+    if !meta.is_file() {
+        return Err("Choose a file, not a folder.".to_owned());
+    }
+    if meta.len() > MAX_BYTES {
+        return Err("That file is larger than 256 MB.".to_owned());
+    }
+    let id = fresh_id()?;
+    let name = safe_name(source);
+    let dir = root.join("research");
+    std::fs::create_dir_all(&dir).map_err(|_| "Could not save the file.".to_owned())?;
+    let stored = format!("{id}-{name}");
+    std::fs::copy(source, dir.join(&stored)).map_err(|_| "Could not save the file.".to_owned())?;
+    Ok((stored, name))
+}
+
+/// Where a research file is, if the name is one this folder kept: one plain name, no path.
+pub(super) fn research_path(root: &Path, stored: &str) -> Option<PathBuf> {
+    if stored.is_empty() || stored.contains(['/', '\\']) || stored.starts_with('.') {
+        return None;
+    }
+    let path = root.join("research").join(stored);
+    path.is_file().then_some(path)
+}
+
+/// What kind of file a name is, in a word, and whether it can be read as text here.
+pub(super) fn research_kind(name: &str) -> (&'static str, bool) {
+    if is_image(name) {
+        ("Picture", false)
+    } else if is_video(name) {
+        ("Video", false)
+    } else if matches!(
+        extension(name).as_str(),
+        "txt" | "md" | "markdown" | "csv" | "json"
+    ) {
+        ("Text", true)
+    } else {
+        ("File", false)
+    }
+}
+
+/// The first part of a text file, to read in the window. A file that is not text reads as nothing.
+pub(super) fn read_text(path: &Path) -> Option<String> {
+    use std::io::Read;
+    const MOST: u64 = 60_000;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MOST)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Keeps a picture pasted from the clipboard in the notebook, and returns the markdown that
 /// points at it. Only a PNG is kept. A file is never replaced, and the name cannot be chosen by
 /// whoever made the picture.

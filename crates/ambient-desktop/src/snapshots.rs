@@ -216,8 +216,8 @@ fn tint(theme: &Theme, mark: Mark, on_left: bool) -> Option<iced::Background> {
         (Mark::Same, _) => return None,
         (Mark::Removed | Mark::Changed, true) => (red, false),
         (Mark::Added | Mark::Changed, false) => (green, false),
-        (Mark::Removed, false) | (Mark::Added, true) => (ink.surface, true),
+        (Mark::Removed, false) | (Mark::Added, true) => (ink.muted, true),
     };
-    let alpha = if empty { 0.6 } else { 0.22 };
+    let alpha = if empty { 0.12 } else { 0.22 };
     Some(iced::Background::Color(iced::Color { a: alpha, ..colour }))
 }

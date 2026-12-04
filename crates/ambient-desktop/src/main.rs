@@ -47,6 +47,7 @@ mod lane;
 mod markdown;
 mod panels;
 mod profile;
+mod research;
 mod snapshots;
 mod split_view;
 mod table;
@@ -438,6 +439,12 @@ struct App {
     version_naming: Option<(String, String)>,
     /// The version shown side by side with the note as it is now.
     compare: Option<String>,
+    /// Files kept with each group, by the group's key. Kept on this computer.
+    research: BTreeMap<String, Vec<research::Item>>,
+    /// A research text file being read: its name and its words.
+    research_read: Option<(String, String)>,
+    /// The research file whose removal is being asked about.
+    research_confirm: Option<String>,
     /// A selection waiting for a chat to be chosen: its words and the lines it covers.
     send_part: Option<(String, usize, usize)>,
     /// The note whose row the pointer is over, so its delete button shows.
@@ -633,6 +640,20 @@ enum Message {
     SetTarget,
     /// Press the status of a note on the board: the next one.
     CycleStatus(String),
+    /// Ask for a file to keep with the group.
+    AddResearch,
+    /// The file that was chosen for the group.
+    ResearchPicked(Result<PathBuf, String>),
+    /// Open a research file with the system's program.
+    OpenResearch(String),
+    /// Read a research text file in the window.
+    ReadResearch(String),
+    /// Stop reading and go back to the list of files.
+    CloseResearch,
+    /// Ask whether to delete a research file's copy, or stop asking.
+    AskRemoveResearch(Option<String>),
+    /// Delete the copy of a research file.
+    RemoveResearch(String),
     /// Start giving a version of the open note a name.
     NameVersionStart(String),
     /// The name of that version, as typed.
@@ -1660,6 +1681,9 @@ impl App {
             version_names: BTreeMap::new(),
             version_naming: None,
             compare: None,
+            research: BTreeMap::new(),
+            research_read: None,
+            research_confirm: None,
             folded: BTreeSet::new(),
             pinned: Vec::new(),
             palette: None,
@@ -1816,6 +1840,7 @@ impl App {
         app.orders = profile::load_order(&app.dir);
         app.targets = profile::load_targets(&app.dir);
         app.version_names = profile::load_version_names(&app.dir);
+        app.research = research::load(&app.dir);
         app.book = profile::load_book(&app.dir);
         app.my_words = profile::load_words(&app.dir).into_iter().collect();
         if !app.my_words.is_empty() {
@@ -2295,6 +2320,34 @@ impl App {
                 Task::none()
             }
             Message::CycleStatus(id) => self.cycle_status(&id),
+            Message::AddResearch => self.pick_research(),
+            Message::ResearchPicked(result) => {
+                match result {
+                    Ok(path) => self.add_research(&path),
+                    Err(err) => self.say(&err),
+                }
+                Task::none()
+            }
+            Message::OpenResearch(stored) => {
+                self.open_research(&stored);
+                Task::none()
+            }
+            Message::ReadResearch(stored) => {
+                self.read_research(&stored);
+                Task::none()
+            }
+            Message::CloseResearch => {
+                self.research_read = None;
+                Task::none()
+            }
+            Message::AskRemoveResearch(stored) => {
+                self.research_confirm = stored;
+                Task::none()
+            }
+            Message::RemoveResearch(stored) => {
+                self.remove_research(&stored);
+                Task::none()
+            }
             Message::NameVersionStart(version) => {
                 self.start_naming(&version);
                 iced::widget::operation::focus(iced::widget::Id::new("version-name"))
@@ -14708,6 +14761,10 @@ impl App {
     fn forget_local_choices(&mut self) {
         self.my_words.clear();
         self.orders.clear();
+        self.research.clear();
+        self.research_read = None;
+        self.version_names.clear();
+        self.compare = None;
         self.folded.clear();
         self.pinned.clear();
         self.hidden_props.clear();
@@ -25984,6 +26041,52 @@ mod app_tests {
         drop(app.view());
         let _ = app.update(Message::RestoreNote("nope".to_owned()));
         assert!(!app.saving);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_group_keeps_research_files_that_can_be_read_and_removed() {
+        use super::group_view::GroupView;
+        let _turn = one_at_a_time();
+        let dir = folder("research");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let source = dir.join("map-notes.txt");
+        std::fs::write(&source, "the harbor is north\nof the tower").expect("source");
+        let _ = app.update(Message::PickTag(Some("Legendarium".to_owned())));
+        let _ = app.update(Message::ShowGroupView(Some(GroupView::Research)));
+        drop(app.view());
+        let _ = app.update(Message::ResearchPicked(Ok(source.clone())));
+        let kept = app.research_here().to_vec();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "map-notes.txt");
+        assert!(dir.join("research").join(&kept[0].stored).is_file());
+        assert!(source.is_file(), "the original is not touched");
+        // It is listed again after a restart, and under its own group only.
+        assert_eq!(
+            super::research::load(&dir).get("legendarium").map(Vec::len),
+            Some(1)
+        );
+        drop(app.view());
+        // A text file is read in the window, and the list comes back.
+        let _ = app.update(Message::ReadResearch(kept[0].stored.clone()));
+        assert!(
+            app.research_read
+                .as_ref()
+                .is_some_and(|(_, words)| words.starts_with("the harbor"))
+        );
+        drop(app.view());
+        let _ = app.update(Message::CloseResearch);
+        // Removing asks first, then deletes the copy and nothing else.
+        let _ = app.update(Message::AskRemoveResearch(Some(kept[0].stored.clone())));
+        drop(app.view());
+        let _ = app.update(Message::RemoveResearch(kept[0].stored.clone()));
+        assert!(app.research_here().is_empty());
+        assert!(!dir.join("research").join(&kept[0].stored).exists());
+        assert!(source.is_file());
+        assert!(super::research::load(&dir).is_empty());
+        // A name that tries to leave the folder is not a file here.
+        assert!(super::files::research_path(&dir, "../map-notes.txt").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

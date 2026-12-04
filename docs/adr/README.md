@@ -14,6 +14,7 @@ Decisions that are hard to reverse, or that others will wonder about later, are 
 | [0008](0008-a-task-can-carry-its-own-tag.md) | A task can carry its own tag, written in its words | Proposed |
 | [0009](0009-a-reaction-is-a-hidden-message.md) | A reaction is a hidden message that names another message | Proposed |
 | [0010](0010-a-reference-list-is-headings-in-a-note.md) | A reference list is a note whose headings are entries | Proposed |
+| [0011](0011-crypto-dependency-bumps.md) | Crypto dependency bumps | Proposed |
 
 ## Template
 

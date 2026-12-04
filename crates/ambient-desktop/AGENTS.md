@@ -181,3 +181,7 @@ A free place in the calendar (`free_place` in `calendar.rs`) sends `CalSlot { da
 ## Reference lists
 
 `entries.rs` parses a list note (headings, `key: value` fields, `aliases:`) and rewrites it; `entry_view.rs` holds the index, the hover card, and the panel form. The flag is `NoteMeta.entries`, stored as the hidden `%%ambient-entries%%` line. The form must write back plain Markdown, so the note stays readable anywhere. Keep it generic: no feature may assume the entries are characters. See ADR-0010.
+
+## Version names, comparison, research
+
+`snapshots.rs` names versions (kept in the `version_names` file) and draws the comparison from `diff.rs`; `research.rs` keeps a group's files in `research/` with the list in `research-list`. All three are on this computer only, like `targets` and the order of notes: do not describe them as synced, and do not put them in a sealed event without an ADR. A research file is reached only by a name from the list, never by a path (`files::research_path`).

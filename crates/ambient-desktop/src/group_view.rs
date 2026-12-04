@@ -21,6 +21,8 @@ pub(super) enum GroupView {
     Board,
     /// One row for each note, with the same facts in columns.
     Outline,
+    /// The files kept with the group, beside its notes.
+    Research,
 }
 
 /// The width of a card on the board.
@@ -94,6 +96,7 @@ impl App {
             text(name).font(serif()).size(24).width(Fill),
             Self::view_button("Board", GroupView::Board, view),
             Self::view_button("Outline", GroupView::Outline, view),
+            Self::view_button("Research", GroupView::Research, view),
             ghost_label("Back to the note", Message::ShowGroupView(None)),
         ]
         .spacing(6)
@@ -118,7 +121,9 @@ impl App {
         .spacing(10)
         .width(Fill)
         .height(Fill);
-        if notes.is_empty() {
+        if view == GroupView::Research {
+            page = page.push(self.research_pane());
+        } else if notes.is_empty() {
             page = page.push(
                 text("No notes in this group yet.")
                     .size(14)
@@ -127,7 +132,7 @@ impl App {
         } else {
             page = page.push(match view {
                 GroupView::Board => self.board(&notes),
-                GroupView::Outline => self.outline(&notes),
+                GroupView::Outline | GroupView::Research => self.outline(&notes),
             });
         }
         page.into()
@@ -416,6 +421,8 @@ impl App {
             None => None,
         };
         self.group_view = view;
+        self.research_read = None;
+        self.research_confirm = None;
         if view.is_some() {
             self.screen = super::Screen::Notes;
             self.sheet = super::Sheet::None;
