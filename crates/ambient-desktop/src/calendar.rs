@@ -16,8 +16,8 @@ use super::context::Target;
 use super::dates::{self, Date};
 use super::habit_view::DayItem;
 use super::{
-    App, Message, OVERDUE, TaskRow, action_label, field_style, ghost_label, habits, hairline,
-    hairline_v, markdown, serif, vscroll, vscroll_flush,
+    App, Message, OVERDUE, TaskRow, action_label, card_style, field_style, ghost_label, habits,
+    hairline, hairline_v, markdown, serif, vscroll, vscroll_flush,
 };
 
 /// How much of the calendar is drawn at once.
@@ -35,6 +35,8 @@ type DayPlan<'a> = (Date, Vec<(u32, DayItem<'a>)>, Vec<DayItem<'a>>);
 /// How tall an hour is in the timeline, and how wide the column of hours is.
 pub(super) const HOUR_PX: f32 = 52.0;
 const GUTTER: f32 = 54.0;
+/// The height of the free place under the all-day things, to press to add one.
+const ALL_DAY_FREE: f32 = 26.0;
 /// A task has no length, and a habit has none either. They are drawn this long, in minutes.
 const TASK_MINUTES: u32 = 30;
 const HABIT_MINUTES: u32 = 20;
@@ -216,6 +218,7 @@ impl App {
         if !failed {
             self.cal_draft.clear();
             self.cal_slot = None;
+            self.cal_pop = false;
             self.rebuild_tasks();
         }
         follow
@@ -251,8 +254,9 @@ impl App {
                 );
             }
             CalMode::Day | CalMode::Week => {
-                page = page.push(self.cal_add_bar());
                 if self.cal_mode == CalMode::Week && self.pane_inner() < WEEK_COLUMNS {
+                    // The agenda has no free places to press, so it keeps its field.
+                    page = page.push(self.cal_add_bar());
                     page = page.push(vscroll(self.cal_agenda()).height(Fill).width(Fill));
                 } else {
                     page = page.push(self.cal_timeline(&self.cal_days()));
@@ -367,6 +371,98 @@ impl App {
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center)
+        .into()
+    }
+
+    /// The card for adding a task, over the calendar: the day and the time already chosen by where
+    /// the press was, each one to change, and the words.
+    pub(super) fn cal_pop_card(&self) -> Element<'_, Message> {
+        let ink = self.ink();
+        let today = self.clock.today;
+        let day = self.cal_on();
+        let step = |label: &'static str, message: Message| {
+            button(text(label).size(14))
+                .padding([4, 10])
+                .on_press(message)
+                .style(super::list_row(false))
+        };
+        let when = match self.cal_slot {
+            Some(minutes) => super::clock::clock_text(minutes / 60, minutes % 60),
+            None => "All day".to_owned(),
+        };
+        let earlier = self.cal_slot.map(|minutes| minutes.saturating_sub(30));
+        let later = self
+            .cal_slot
+            .map(|minutes| (minutes + 30).min(24 * 60 - 30));
+        let day_row = row![
+            text("Day").size(12).color(ink.muted).width(52),
+            step("‹", Message::CalPopDay(-1)),
+            container(text(format!("{}, {}", day.weekday_name(), day.short(today))).size(13))
+                .width(Fill)
+                .align_x(iced::alignment::Horizontal::Center),
+            step("›", Message::CalPopDay(1)),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        let all_day = self.cal_slot.is_none();
+        let time_row = row![
+            text("Time").size(12).color(ink.muted).width(52),
+            button(text("All day").size(13))
+                .padding([4, 10])
+                .on_press(Message::CalPopTime(None))
+                .style(super::list_row(all_day)),
+            button(text("At a time").size(13))
+                .padding([4, 10])
+                .on_press(Message::CalPopTime(Some(self.cal_slot.unwrap_or(9 * 60))))
+                .style(super::list_row(!all_day)),
+            space().width(Fill),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center);
+        let mut card =
+            column![text("Add a task").font(serif()).size(18), day_row, time_row,].spacing(10);
+        if !all_day {
+            card = card.push(
+                row![
+                    space().width(52),
+                    step("−", Message::CalPopTime(earlier)),
+                    container(text(when).size(13))
+                        .width(Fill)
+                        .align_x(iced::alignment::Horizontal::Center),
+                    step("+", Message::CalPopTime(later)),
+                ]
+                .spacing(6)
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        container(
+            card.push(
+                text_input("What needs doing?", &self.cal_draft)
+                    .id(iced::widget::Id::new("cal-pop-input"))
+                    .on_input(Message::CalDraft)
+                    .on_submit(Message::CalAdd)
+                    .padding(10)
+                    .width(Fill)
+                    .style(field_style),
+            )
+            .push(
+                text("A time or a repeat in the words, like “friday 3pm” or “every week”, wins.")
+                    .size(12)
+                    .color(ink.muted),
+            )
+            .push(
+                row![
+                    ghost_label("Cancel", Message::CloseOverlays),
+                    space().width(Fill),
+                    action_label("Add", Message::CalAdd),
+                ]
+                .align_y(iced::Alignment::Center),
+            ),
+        )
+        .width(Fill)
+        .max_width(380)
+        .padding(18)
+        .style(card_style)
         .into()
     }
 
@@ -511,12 +607,10 @@ impl App {
                 .padding([4.0, 0.0])
         ]
         .spacing(1);
-        let mut any_all_day = false;
-        for (_, _, any) in &per_day {
+        for (day, _, any) in &per_day {
             let mut chips = column![].spacing(2).width(Fill);
             for item in any.iter().take(4) {
                 chips = chips.push(self.cal_item(item, Self::cal_words(item), Length::Shrink));
-                any_all_day = true;
             }
             if any.len() > 4 {
                 chips = chips.push(
@@ -525,6 +619,9 @@ impl App {
                         .color(ink.muted),
                 );
             }
+            // Under the last one is a free place, as tall as a chip, to press to add a task on
+            // this day that has no time.
+            chips = chips.push(self.free_place(*day, None, Length::Fixed(ALL_DAY_FREE)));
             all_day = all_day.push(chips);
         }
         // The hours.
@@ -546,16 +643,39 @@ impl App {
             grid = grid.push(hairline_v());
             grid = grid.push(self.cal_column(*day, timed));
         }
-        let mut page = column![names].spacing(2).width(Fill).height(Fill);
-        if any_all_day {
-            page = page.push(all_day);
-        }
-        page.push(hairline())
+        let page = column![names].spacing(2).width(Fill).height(Fill);
+        page.push(all_day)
+            .push(hairline())
             .push(
                 vscroll_flush(grid)
                     .id(iced::widget::Id::new("cal-scroll"))
                     .height(Fill),
             )
+            .into()
+    }
+
+    /// A place with nothing in it that adds a task when pressed: the card opens on this day, with
+    /// this time or with none.
+    fn free_place(&self, day: Date, minutes: Option<u32>, height: Length) -> Element<'_, Message> {
+        let ink = self.ink();
+        button(space())
+            .width(Fill)
+            .height(height)
+            .padding(0)
+            .on_press(Message::CalSlot { day, minutes })
+            .style(move |_theme: &Theme, status| button::Style {
+                background: matches!(status, button::Status::Hovered).then_some(
+                    iced::Background::Color(Color {
+                        a: 0.5,
+                        ..ink.surface
+                    }),
+                ),
+                border: iced::Border {
+                    radius: 5.0.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
             .into()
     }
 
@@ -567,25 +687,7 @@ impl App {
         let mut slots = column![].width(Fill);
         for hour in 0..24_u32 {
             lines = lines.push(column![hairline(), space().height(HOUR_PX - 1.0)]);
-            slots = slots.push(
-                button(space())
-                    .width(Fill)
-                    .height(HOUR_PX)
-                    .padding(0)
-                    .on_press(Message::CalSlot {
-                        day,
-                        minutes: hour * 60,
-                    })
-                    .style(move |_theme: &Theme, status| button::Style {
-                        background: matches!(status, button::Status::Hovered).then_some(
-                            iced::Background::Color(Color {
-                                a: 0.5,
-                                ..ink.surface
-                            }),
-                        ),
-                        ..Default::default()
-                    }),
-            );
+            slots = slots.push(self.free_place(day, Some(hour * 60), Length::Fixed(HOUR_PX)));
         }
         let mut layers = stack![lines, slots].width(Fill);
         let spans: Vec<(u32, u32)> = timed

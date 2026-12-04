@@ -371,6 +371,8 @@ struct App {
     /// The hour pressed in the timeline, in minutes, and the month the mini calendar shows when it
     /// has been moved off the day the calendar is on.
     cal_slot: Option<u32>,
+    /// The card for adding a task on a day is up.
+    cal_pop: bool,
     cal_mini: Option<(i32, u32)>,
     /// The right-press menu, while it is open.
     context: Option<context::Open>,
@@ -890,10 +892,16 @@ enum Message {
     CalPick(dates::Date),
     CalDraft(String),
     CalAdd,
+    /// A press on a free place in the calendar: the card for adding a task there, on this day, at
+    /// this time or with none.
     CalSlot {
         day: dates::Date,
-        minutes: u32,
+        minutes: Option<u32>,
     },
+    /// In that card: a day earlier or later.
+    CalPopDay(i32),
+    /// In that card: a time, or none.
+    CalPopTime(Option<u32>),
     CalMiniShift(i32),
     ContextEnter,
     /// The Menu key, or Shift and F10.
@@ -1595,6 +1603,7 @@ impl App {
             cal_day: None,
             cal_draft: String::new(),
             cal_slot: None,
+            cal_pop: false,
             cal_mini: None,
             context: None,
             subtask_for: None,
@@ -3259,8 +3268,19 @@ impl App {
             }
             Message::CalSlot { day, minutes } => {
                 self.cal_day = Some(day);
-                self.cal_slot = Some(minutes);
-                iced::widget::operation::focus(iced::widget::Id::new("cal-input"))
+                self.cal_slot = minutes;
+                self.cal_pop = true;
+                focus_named("cal-pop-input")
+            }
+            Message::CalPopDay(by) => {
+                if let Some(moved) = self.cal_on().plus_days(i64::from(by)) {
+                    self.cal_day = Some(moved);
+                }
+                focus_named("cal-pop-input")
+            }
+            Message::CalPopTime(minutes) => {
+                self.cal_slot = minutes;
+                focus_named("cal-pop-input")
             }
             Message::CalMiniShift(by) => {
                 let on = self.cal_on();
@@ -3360,6 +3380,7 @@ impl App {
                 self.palette = None;
                 self.capture = None;
                 self.templates_open = false;
+                self.cal_pop = false;
                 Task::none()
             }
             Message::ToggleDeleted => {
@@ -3969,6 +3990,9 @@ impl App {
         }
         if let Some(subject) = self.export_open {
             return Some((self.export_card(subject), Message::CloseOverlays));
+        }
+        if self.cal_pop && self.screen == Screen::Tasks {
+            return Some((self.cal_pop_card(), Message::CloseOverlays));
         }
         if self.confirm_delete {
             return Some((self.delete_confirm(), Message::CancelDelete));
@@ -7103,6 +7127,7 @@ impl App {
             || self.templates_open
             || self.export_open.is_some()
             || self.rename.is_some()
+            || self.cal_pop
     }
 
     /// What the palette can always do, whatever is open: the label, a hint, and what it runs.
@@ -24267,6 +24292,40 @@ mod app_tests {
     }
 
     #[test]
+    fn a_press_below_the_all_day_things_opens_a_card_that_adds_a_task_with_no_time() {
+        let _turn = one_at_a_time();
+        let (mut app, dir) = on_tasks("calendar-all-day");
+        let _ = app.update(Message::ShowTaskMode(super::TaskMode::Calendar));
+        let day = super::dates::Date::new(2026, 11, 25).expect("a day");
+        let _ = app.update(Message::CalSlot { day, minutes: None });
+        assert!(app.cal_pop && app.cal_slot.is_none());
+        drop(app.view());
+        assert!(app.modal().is_some(), "the card is a modal");
+        // The day and the time can be changed in the card.
+        let _ = app.update(Message::CalPopDay(1));
+        assert_eq!(app.cal_on().day, 26);
+        let _ = app.update(Message::CalPopTime(Some(9 * 60)));
+        let _ = app.update(Message::CalPopTime(None));
+        let _ = app.update(Message::CalDraft("send the invoice".to_owned()));
+        let _ = app.update(Message::CalAdd);
+        settle(&mut app);
+        let task = app
+            .tasks
+            .iter()
+            .find(|task| task.text.contains("send the invoice"))
+            .expect("added");
+        let due = task.due.expect("it has a day");
+        assert_eq!(due.date.day, 26);
+        assert!(due.time.is_none(), "all day has no time");
+        assert!(!app.cal_pop);
+        // Escape closes it without adding.
+        let _ = app.update(Message::CalSlot { day, minutes: None });
+        let _ = app.update(Message::CloseOverlays);
+        assert!(!app.cal_pop);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_calendar_opens_on_a_week_and_a_pressed_hour_is_the_time_of_a_task_added() {
         use super::calendar::CalMode;
         let _turn = one_at_a_time();
@@ -24277,8 +24336,9 @@ mod app_tests {
         let day = super::dates::Date::new(2026, 11, 25).expect("a day");
         let _ = app.update(Message::CalSlot {
             day,
-            minutes: 15 * 60,
+            minutes: Some(15 * 60),
         });
+        assert!(app.cal_pop, "the card is up");
         assert_eq!(app.cal_on(), day);
         assert_eq!(app.cal_slot, Some(15 * 60));
         let _ = app.update(Message::CalDraft("water the plants".to_owned()));
@@ -24286,6 +24346,7 @@ mod app_tests {
         settle(&mut app);
         assert!(app.cal_draft.is_empty(), "added");
         assert!(app.cal_slot.is_none(), "the hour is used once");
+        assert!(!app.cal_pop, "the card closes when the task is added");
         let task = app
             .tasks
             .iter()

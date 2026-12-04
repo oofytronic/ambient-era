@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-04 — a press on a free place in the calendar opens a card to add a task
+
+A press on an hour in the Day or Week timeline no longer moves the caret to a field at the top. It opens a small card over the window: the day and the time are already filled from where the press was, each with buttons to change it (a day earlier or later, all day or at a time, half an hour either way), then the words, Cancel, and Add. Escape closes it. A time or a repeat typed in the words still wins over the buttons. The all-day row, which is the things with a day and no time and the habits, is now always drawn and has a free place under its last item, as tall as a chip, which opens the card on that day with no time. The field at the top of the timeline is gone except in the narrow week, which is a list with no free places, and the month still has its field in the chosen day's panel. Seen only in headless tests, not a real window.
+
 ## 2026-12-04 — a line between "Linked from" and a group's notes
 
 A thin line now separates the Linked from list from the notes of the group in the left panel, so the two are not read as one list.

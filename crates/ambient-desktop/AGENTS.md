@@ -169,3 +169,7 @@ A bar's content sits in a container of `Fill` width and anything after it (only 
 ## Where a note's synopsis and a group's name are
 
 The synopsis and status are the third dropdown in the note's bar (`MetaMenu::About`, `about_this_note`), beside Tags and Links. They are not in the right panel any more; do not put a second copy there, since the field's id must be unique. A group in view has `group_header` (its name and menu) at the top of the left panel and `back_to_all` (a press of the same `PickTag`) above it, or, when `compact()`, at the foot of the list. There is no banner row inside the list. Opening the graph with a group in view sets `graph_group` to the group's top-level key.
+
+## Adding a task from the calendar
+
+A free place in the calendar (`free_place` in `calendar.rs`) sends `CalSlot { day, minutes }`, with `None` for the all-day row. That sets `cal_pop`, and `modal()` draws `cal_pop_card`: the day and time are chosen with `CalPopDay` and `CalPopTime`, and `CalAdd` is the same function as before, so a time or a repeat in the typed words wins. `cal_pop` is cleared by `CloseOverlays` and by a successful add, and `overlay_open` includes it so Escape reaches it. Do not put a second add field back at the top of the timeline.
