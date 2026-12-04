@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-04 — five fixes from using it: Done on Today, the synopsis, a way back, the name, the graph
+
+Hide done now hides what was done today on the Today page too; it had hidden it in every other view. The synopsis and status moved out of the right panel, where nobody looked, to a third button in the note's bar, Synopsis, beside Tags and Links, with a dot when the note has one; the right panel no longer has them. A group in view now has its name at the top of the left panel, large, with its menu beside it, and a "‹ All notes" button above it to go back without pressing the group again; on a narrow window the button is at the foot of the list, by the thumb, and the name stays at the top. The banner that used to say "In group, Show all" is gone. The graph opens on the group in view. It looks at one top-level group at a time, so a group inside another opens on the one it is inside. Seen only in headless tests, not in a real window.
+
 ## 2026-12-04 — the group's buttons are two labelled rows, each with an icon
 
 The owner found the small buttons under a group in the left panel hard to tell apart, with no icons. They are now two rows of tiles, an icon over a word, under a line saying how many notes and words the group has. LOOK AT IT holds Board, Outline, and Write; THIS GROUP holds Note, Tasks (or how many are open), and Export. The one in use is lit. Each has a hover hint. Six icons were drawn the way the others are, with no new image files. Nothing is a new action: every tile sends the message its old button sent. Seen only in headless pictures of the dark and light themes, not in a real window. Not done: the banner row under it ("In legendarium", Show all, the menu) and the Linked from block are as they were.

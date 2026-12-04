@@ -1479,7 +1479,11 @@ fn the_tag_and_link_dropdowns_in_the_note_bar_are_drawn_when_open() {
         frame_pixels(app, size, Size::new(1100, 760), false, &mut screen.renderer)
     };
     let closed = shot(&app, &mut screen);
-    for kind in [super::MetaMenu::Tags, super::MetaMenu::Links] {
+    for kind in [
+        super::MetaMenu::Tags,
+        super::MetaMenu::Links,
+        super::MetaMenu::About,
+    ] {
         let _ = app.update(Message::ToggleMetaMenu(kind));
         let open = shot(&app, &mut screen);
         let differ = open

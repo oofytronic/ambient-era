@@ -165,3 +165,7 @@ A bar's content sits in a container of `Fill` width and anything after it (only 
 ## A group's tools are labelled tiles
 
 `group_hub` (in `main.rs`) draws the tools under a group in the left panel as two rows of `tool_tile`s, an icon over a word: LOOK AT IT (Board, Outline, Write) and THIS GROUP (Note, Tasks, Export). A new tool for a group goes in one of those rows as a tile with its own `Mini` icon and a hover hint, not as a loose small button. Keep three to a row so the words fit in the narrow panel. Icons are drawn as 1-bit shapes like the others (`board_ink` and the rest) and added to `HANDLES`, whose length must match the `Mini` list.
+
+## Where a note's synopsis and a group's name are
+
+The synopsis and status are the third dropdown in the note's bar (`MetaMenu::About`, `about_this_note`), beside Tags and Links. They are not in the right panel any more; do not put a second copy there, since the field's id must be unique. A group in view has `group_header` (its name and menu) at the top of the left panel and `back_to_all` (a press of the same `PickTag`) above it, or, when `compact()`, at the foot of the list. There is no banner row inside the list. Opening the graph with a group in view sets `graph_group` to the group's top-level key.

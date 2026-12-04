@@ -1176,11 +1176,13 @@ enum TaskView {
     Note(String),
 }
 
-/// The two dropdowns in a note's bar: its tags and groups, and its links.
+/// The three dropdowns in a note's bar: its tags and groups, its links, and its synopsis with
+/// its status.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MetaMenu {
     Tags,
     Links,
+    About,
 }
 
 /// Which page the Tasks tab is on. The list is the tasks, filtered by the views in the panel on
@@ -2217,6 +2219,7 @@ impl App {
                 focus_named(match kind {
                     MetaMenu::Tags => "note-tag",
                     MetaMenu::Links => "note-link",
+                    MetaMenu::About => "note-synopsis",
                 })
             }
             Message::CloseMetaMenu => {
@@ -3430,6 +3433,15 @@ impl App {
                 self.deleted_open = false;
                 self.graph_open = !self.graph_open;
                 self.graph_cam = GraphCam::default();
+                // With a group selected, the graph opens on it. The graph looks at one top-level
+                // group at a time, so a group inside another opens on the one it is inside.
+                self.graph_group = if self.graph_open {
+                    self.tag
+                        .as_ref()
+                        .and_then(|tag| tag_path(tag).first().map(|top| top.to_lowercase()))
+                } else {
+                    None
+                };
                 // On a narrow window the graph is the thing opened from the list, and closing it
                 // goes back to the list.
                 if self.compact() {
@@ -4510,7 +4522,14 @@ impl App {
     fn note_index(&self) -> Element<'_, Message> {
         let ink = self.ink();
         let searching = self.note_search || !self.query.trim().is_empty();
-        let mut block = column![row![
+        let mut block = column![].spacing(8).width(Fill).height(Fill);
+        if let Some(tag) = &self.tag {
+            if !self.compact() {
+                block = block.push(Self::back_to_all(tag));
+            }
+            block = block.push(self.group_header(tag));
+        }
+        block = block.push(row![
             space().width(Fill),
             mini_button(
                 mini_handle(Mini::Graph, self.is_dark()),
@@ -4535,10 +4554,7 @@ impl App {
                 if searching { "Close search" } else { "Search" },
                 Message::ToggleNoteSearch,
             ),
-        ]]
-        .spacing(8)
-        .width(Fill)
-        .height(Fill);
+        ]);
         if searching {
             let mut when = row![].spacing(4);
             for filter in DateFilter::ALL {
@@ -4589,15 +4605,16 @@ impl App {
             }
             block = block.push(linked);
         }
-        block
-            .push(
-                vscroll(list)
-                    .id(iced::widget::Id::new("note-list"))
-                    .height(Fill)
-                    .width(Fill),
-            )
-            .push(action_fill("New note", Message::NewNote))
-            .into()
+        block = block.push(
+            vscroll(list)
+                .id(iced::widget::Id::new("note-list"))
+                .height(Fill)
+                .width(Fill),
+        );
+        if let Some(tag) = self.tag.as_ref().filter(|_| self.compact()) {
+            block = block.push(Self::back_to_all(tag));
+        }
+        block.push(action_fill("New note", Message::NewNote)).into()
     }
 
     /// One button of the group's tools: its picture over a few words, so each can be told from the
@@ -4779,34 +4796,35 @@ impl App {
         line.into()
     }
 
-    /// What shows above a group's notes when it is the one in view: a way back to all of them, a
-    /// way to read it through, and a way to take it out as one file.
-    fn group_banner(&self, tag: &str) -> Element<'_, Message> {
-        let ink = self.ink();
+    /// The name of the group in view, at the top of the left panel so it is plain which one is
+    /// being worked on, with its menu beside it.
+    fn group_header(&self, tag: &str) -> Element<'_, Message> {
         let menu = Message::OpenContext(context::Target::Group(tag.to_owned()));
         mouse_area(
             row![
-                button(
-                    row![
-                        text(format!("In {tag}")).size(13).width(Fill),
-                        text("Show all").size(12).color(ink.muted),
-                    ]
-                    .spacing(6),
-                )
-                .width(Fill)
-                .padding([4.0, 8.0])
-                .on_press(Message::PickTag(Some(tag.to_owned())))
-                .style(list_row(true)),
+                text(tag.to_owned()).font(serif()).size(20).width(Fill),
                 mini_button(
                     mini_handle(Mini::More, self.is_dark()),
                     "More: read, export, rename",
                     menu.clone(),
                 ),
             ]
+            .spacing(6)
             .align_y(iced::Alignment::Center),
         )
         .on_right_press(menu)
         .into()
+    }
+
+    /// The way back from a group to all the notes: at the top of the panel on a wide window, and
+    /// at the bottom, where a thumb is, on a narrow one.
+    fn back_to_all(tag: &str) -> Element<'static, Message> {
+        let face = button(text("‹ All notes").size(13).width(Fill))
+            .width(Fill)
+            .padding([6.0, 8.0])
+            .on_press(Message::PickTag(Some(tag.to_owned())))
+            .style(list_row(false));
+        hover_label(face, "Show all the notes and groups")
     }
 
     /// One note in the list, `depth` groups in.
@@ -4863,9 +4881,6 @@ impl App {
                 }
             }
         } else {
-            if let Some(tag) = &self.tag {
-                list = list.push(self.group_banner(tag));
-            }
             // One group in view: its notes in the order set here, and movable.
             let key = self
                 .tag
@@ -5262,7 +5277,9 @@ impl App {
                     return false;
                 }
                 match view {
-                    TaskView::Today => self.done_on.get(&done_key(task)) == Some(&today),
+                    TaskView::Today => {
+                        !self.hide_done && self.done_on.get(&done_key(task)) == Some(&today)
+                    }
                     TaskView::Open | TaskView::Group(_) | TaskView::Note(_) => {
                         self.in_view(task, view) && !self.hide_done
                     }
@@ -9680,7 +9697,8 @@ impl App {
     fn meta_buttons(&self) -> Element<'_, Message> {
         row![
             self.meta_button(MetaMenu::Tags),
-            self.meta_button(MetaMenu::Links)
+            self.meta_button(MetaMenu::Links),
+            self.meta_button(MetaMenu::About)
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center)
@@ -9689,6 +9707,10 @@ impl App {
 
     fn meta_button(&self, kind: MetaMenu) -> Element<'_, Message> {
         let (name, count) = match kind {
+            MetaMenu::About => (
+                "Synopsis",
+                usize::from(!self.synopsis.trim().is_empty() || !self.status.is_empty()),
+            ),
             MetaMenu::Tags => ("Tags", self.tags.len()),
             MetaMenu::Links => (
                 "Links",
@@ -9698,6 +9720,8 @@ impl App {
         let open = self.meta_menu == Some(kind);
         let label = if count == 0 {
             name.to_owned()
+        } else if kind == MetaMenu::About {
+            format!("{name} ●")
         } else {
             format!("{name} · {count}")
         };
@@ -9717,6 +9741,13 @@ impl App {
     /// options come and go.
     fn meta_card(&self, kind: MetaMenu) -> Element<'_, Message> {
         let ink = self.ink();
+        if kind == MetaMenu::About {
+            return container(self.about_this_note())
+                .padding(10)
+                .width(300)
+                .style(card_style)
+                .into();
+        }
         let (field, options, have) = match kind {
             MetaMenu::Tags => (
                 text_input("Add a tag or group", &self.tag_draft)
@@ -9726,7 +9757,7 @@ impl App {
                 self.tag_options(),
                 self.tag_rows(),
             ),
-            MetaMenu::Links => (
+            MetaMenu::Links | MetaMenu::About => (
                 text_input("Add a note, a group, or an address", &self.link_draft)
                     .id(iced::widget::Id::new("note-link"))
                     .on_input(Message::LinkDraft)
@@ -9737,7 +9768,9 @@ impl App {
         };
         let empty = match kind {
             MetaMenu::Tags => "No tags. A tag with a slash is a group inside a group.",
-            MetaMenu::Links => "No links. Link to a note, a group, or a web address.",
+            MetaMenu::Links | MetaMenu::About => {
+                "No links. Link to a note, a group, or a web address."
+            }
         };
         let have: Element<'_, Message> = if have.is_empty() {
             text(empty).size(12).color(ink.muted).into()
@@ -12144,7 +12177,6 @@ impl App {
     ) -> iced::widget::Column<'a, Message> {
         let ink = self.ink();
         let saved = self.selected.is_some();
-        block = block.push(self.about_this_note());
         let mut facts = column![].spacing(10).padding([0, 8]);
         let mut shown_any = false;
         for (key, label) in NOTE_FACTS {
@@ -18838,7 +18870,7 @@ const BAR_ONE_ROW: f32 = 700.0;
 
 /// About how much of a note's bar the end takes: the two dropdown buttons, the count of links, and
 /// the focus button. A title wider than what is left of the bar is cut off, and says so.
-const NOTE_TAIL: f32 = 340.0;
+const NOTE_TAIL: f32 = 440.0;
 
 /// How long a page takes to fade in when the tab changes.
 const FADE: Duration = Duration::from_millis(140);
@@ -23354,6 +23386,28 @@ mod app_tests {
     }
 
     #[test]
+    fn the_graph_opens_on_the_group_in_view_and_the_group_has_a_way_back() {
+        let _turn = one_at_a_time();
+        let dir = folder("graph-selected");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        app.catalog = vec![summary("a", &["Novel/Part 1"]), summary("b", &["Notes"])];
+        app.notes = app.catalog.clone();
+        let _ = app.update(Message::PickTag(Some("Novel/Part 1".to_owned())));
+        drop(app.view());
+        let _ = app.update(Message::ToggleGraph);
+        assert_eq!(app.graph_group.as_deref(), Some("novel"));
+        assert_eq!(app.graph.as_ref().map(|g| g.nodes.len()), Some(1));
+        // Closing and opening with nothing selected shows the whole graph.
+        let _ = app.update(Message::ToggleGraph);
+        let _ = app.update(Message::PickTag(Some("Novel/Part 1".to_owned())));
+        assert!(app.tag.is_none(), "the same press again goes back to all");
+        let _ = app.update(Message::ToggleGraph);
+        assert!(app.graph_group.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_graph_can_show_one_group_and_is_zoomed_about_the_pointer() {
         let _turn = one_at_a_time();
         let dir = folder("graph-group");
@@ -23709,6 +23763,11 @@ mod app_tests {
             done: true,
         });
         settle(&mut app);
+        assert_eq!(app.done_tasks().len(), 1);
+        // Hide done takes it off Today, too, and showing them brings it back.
+        let _ = app.update(Message::ToggleDone);
+        assert!(app.done_tasks().is_empty(), "Today hides what was done");
+        let _ = app.update(Message::ToggleDone);
         assert_eq!(app.done_tasks().len(), 1);
         drop(app.view());
         // With nothing left, the page says so and points at tomorrow.
