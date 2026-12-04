@@ -257,6 +257,15 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 - **A group's page is its notes, its note, and a count of tasks.** The notes that link to it are there. The chats that cite its notes are not.
 - **The calendar does not show notes.** A daily note or a note written on a day is not on the day.
 
+## Reference lists, what is not done
+
+- **Only single-word names match in prose.** A name of two words, like Maya Chen, is matched by its aliases, not by itself.
+- **No `Note#Section` links.** Hover on an explicit link, navigation to a section, and rewriting those links when an entry is renamed are not built.
+- **The card is read-only and closes only when the pointer moves to a line without a name.** There is no edit in the card, and no timer.
+- **Mentions are not counted** in the graph, the backlinks, or the export.
+- **Large notes are not tuned** beyond looking up one line at a time.
+- **Never seen in a real window.**
+
 ## Calendar, what is not done
 
 - **A block is not a length.** A task is drawn 30 minutes and a habit 20 from the time it is due, since neither has an end. They are not resized or dragged.

@@ -389,6 +389,31 @@ impl App {
 
     fn editor_items(&self) -> Vec<Item> {
         let mut items = Vec::new();
+        // A name that brings up an entry opens it, and picked words can become one.
+        let text = self.body.text();
+        if let Some(word) = markdown::word_at(&text, self.body.caret_byte())
+            && let Some(entry) = self.entries_named(&word.to_lowercase()).into_iter().next()
+        {
+            items.push(after(item(
+                &format!("Open entry: {}", entry.name),
+                "In its list",
+                Message::OpenAt {
+                    id: entry.list.clone(),
+                    line: entry.line,
+                },
+            )));
+        }
+        if let Some(words) = self
+            .body
+            .selection()
+            .filter(|words| !self.is_list && words.lines().count() == 1 && !words.trim().is_empty())
+        {
+            items.push(item(
+                "Make an entry from this",
+                "In a reference list",
+                Message::EntryFromWords(words),
+            ));
+        }
         if self.body.selection().is_some() {
             items.push(item("Cut", "Ctrl+X", Message::CutNote));
             items.push(item("Copy", "Ctrl+C", Message::CopyNote));

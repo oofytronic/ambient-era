@@ -601,6 +601,7 @@ impl NoteBody {
                     strike: false,
                     underline: false,
                     background: None,
+                    entry: false,
                 }
             };
             let ranges = wrap_ranges(
@@ -822,6 +823,7 @@ fn line_block<'a>(
             strike: false,
             underline: false,
             background: None,
+            entry: false,
         }
     };
     let ranges = wrap_ranges(
@@ -3810,11 +3812,32 @@ thread_local! {
     static KNOWN_LINKS: RefCell<Option<Arc<BTreeSet<String>>>> = const { RefCell::new(None) };
     static MISSPELLINGS: RefCell<Arc<BTreeSet<String>>> =
         RefCell::new(Arc::new(BTreeSet::new()));
+    /// The words of the reference entries that apply to the open note, lowercase.
+    static ENTRY_WORDS: RefCell<Arc<BTreeSet<String>>> =
+        RefCell::new(Arc::new(BTreeSet::new()));
+    /// The entry word the pointer was last over, so a move within it says nothing new.
+    static ENTRY_HOVER: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Ids and lowercase titles a note link can resolve. `None` draws every link as known.
 pub(super) fn set_known_links(known: Option<Arc<BTreeSet<String>>>) {
     KNOWN_LINKS.with(|slot| *slot.borrow_mut() = known);
+}
+
+/// The words that bring up a reference entry when pointed at. The caret's thread reads this set.
+pub(crate) fn set_entry_words(words: Arc<BTreeSet<String>>) {
+    ENTRY_WORDS.with(|slot| *slot.borrow_mut() = words);
+}
+
+/// The word a drawn piece of text is, for looking it up as an entry: lowercase, without the
+/// punctuation round it or a possessive `'s`.
+pub(crate) fn entry_key(text: &str) -> Option<String> {
+    let bare = text.trim_matches(|c: char| !c.is_alphanumeric());
+    let bare = bare
+        .strip_suffix("'s")
+        .or_else(|| bare.strip_suffix("\u{2019}s"))
+        .unwrap_or(bare);
+    (!bare.is_empty()).then(|| bare.to_lowercase())
 }
 
 /// Words to underline. The caret's thread only reads this set.
@@ -3846,6 +3869,16 @@ fn wiki_missing(line: &str, start: usize, end: usize) -> bool {
 
 fn spell_look(text: &str, mut look: Look) -> Look {
     if look.underline || look.font == Font::MONOSPACE {
+        return look;
+    }
+    // The name of a reference entry is drawn as one, ahead of the spelling.
+    if ENTRY_WORDS.with(|slot| !slot.borrow().is_empty())
+        && let Some(key) = entry_key(text)
+        && ENTRY_WORDS.with(|slot| slot.borrow().contains(&key))
+    {
+        look.entry = true;
+        look.underline = true;
+        look.color = Some(Color::from_rgb8(0x2F, 0x8F, 0x9D));
         return look;
     }
     // Most notes have nothing misspelled, and then there is nothing to look up.
@@ -5153,6 +5186,8 @@ struct Look {
     strike: bool,
     underline: bool,
     background: Option<Color>,
+    /// The word is the name of a reference entry, and shows its card when pointed at.
+    entry: bool,
 }
 
 fn look_of(mark: Mark, dark: bool) -> Look {
@@ -5184,6 +5219,7 @@ fn look_of(mark: Mark, dark: bool) -> Look {
         strike: mark.flags & STRIKE != 0,
         underline: matches!(mark.face, Face::Link | Face::Wiki),
         background: (mark.flags & HIGH != 0).then_some(Color { a: 0.28, ..gold }),
+        entry: false,
     };
     if mark.face == Face::Code || mark.face == Face::Math {
         look.font = Font::MONOSPACE;
@@ -5606,6 +5642,39 @@ struct PageText<'a> {
     child: Element<'a, Message>,
 }
 
+impl PageText<'_> {
+    /// What to say about the name of a reference entry under the pointer: its card is asked for,
+    /// and moving to anything else takes it back. Only a line that has one is looked into.
+    fn entry_hover(
+        &self,
+        bounds: iced::Rectangle,
+        cursor: iced::advanced::mouse::Cursor,
+    ) -> Option<Message> {
+        let point = cursor.position().unwrap_or_default();
+        let over = if self.pieces.iter().any(|piece| piece.look.entry) {
+            let shown = hit_shown(
+                &self.pieces,
+                self.fill,
+                bounds.size(),
+                point_in(bounds, point),
+            );
+            entry_under(&self.pieces, shown)
+        } else {
+            None
+        };
+        let changed = ENTRY_HOVER.with(|last| {
+            let mut last = last.borrow_mut();
+            if *last == over {
+                false
+            } else {
+                last.clone_from(&over);
+                true
+            }
+        });
+        changed.then(|| Message::EntryHover(over.map(|word| (word, point.x, point.y))))
+    }
+}
+
 impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for PageText<'_> {
     fn size(&self) -> Size<Length> {
         self.child.as_widget().size()
@@ -5683,6 +5752,16 @@ impl iced::advanced::widget::Widget<Message, Theme, iced::Renderer> for PageText
                 });
                 shell.capture_event();
                 return;
+            }
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
+                if !self.dragging
+                    && cursor
+                        .position()
+                        .is_some_and(|point| bounds.contains(point)) =>
+            {
+                if let Some(message) = self.entry_hover(bounds, cursor) {
+                    shell.publish(message);
+                }
             }
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { .. })
                 if self.dragging && landed(cursor).is_some_and(|point| in_band(bounds, point)) =>
@@ -5769,6 +5848,11 @@ impl<'a> From<PageText<'a>> for Element<'a, Message> {
 }
 
 fn hit_byte(pieces: &[Piece], fill: bool, bounds: Size, point: iced::Point) -> usize {
+    place_of(pieces, hit_shown(pieces, fill, bounds, point))
+}
+
+/// How far into the drawn letters, in bytes, a point is.
+fn hit_shown(pieces: &[Piece], fill: bool, bounds: Size, point: iced::Point) -> usize {
     let (spans, size) = paint_spans(pieces);
     let width = if fill {
         bounds.width.max(1.0)
@@ -5792,7 +5876,7 @@ fn hit_byte(pieces: &[Piece], fill: bool, bounds: Size, point: iced::Point) -> u
             },
         },
     );
-    let shown = paragraph.hit_test(point).map_or_else(
+    paragraph.hit_test(point).map_or_else(
         || {
             pieces
                 .iter()
@@ -5800,8 +5884,20 @@ fn hit_byte(pieces: &[Piece], fill: bool, bounds: Size, point: iced::Point) -> u
                 .fold(0_usize, usize::saturating_add)
         },
         iced::advanced::text::Hit::cursor,
-    );
-    place_of(pieces, shown)
+    )
+}
+
+/// The entry word the drawn letters at `shown` are part of, if any.
+fn entry_under(pieces: &[Piece], shown: usize) -> Option<String> {
+    let mut seen = 0_usize;
+    for piece in pieces {
+        let next = seen.saturating_add(piece.text.len());
+        if shown >= seen && shown < next {
+            return piece.look.entry.then(|| entry_key(&piece.text)).flatten();
+        }
+        seen = next;
+    }
+    None
 }
 
 #[allow(

@@ -57,6 +57,8 @@ pub struct NoteSummary {
     pub status: String,
     /// How many words are in the writing, not counting the hidden lines.
     pub words: usize,
+    /// The note is a reference list: its headings are entries that other notes can show.
+    pub entries: bool,
 }
 
 /// One surviving snapshot.
@@ -1172,6 +1174,7 @@ fn summary(
         synopsis: first_meta.synopsis,
         status: first_meta.status,
         words,
+        entries: first_meta.entries,
     }
 }
 
@@ -1217,6 +1220,8 @@ pub struct NoteMeta {
     pub synopsis: String,
     /// Where the note is in the writing, such as `First draft`, or empty.
     pub status: String,
+    /// The note is a reference list, from the line `%%ambient-entries%%`.
+    pub entries: bool,
 }
 
 /// Split the hidden lines off a note body.
@@ -1231,6 +1236,7 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
     let mut meta = NoteMeta::default();
     let (mut have_tags, mut have_link, mut have_refs) = (false, false, false);
     let (mut have_synopsis, mut have_status) = (false, false);
+    let mut have_entries = false;
     loop {
         let (head, line) = match rest.rsplit_once('\n') {
             Some((head, line)) => (Some(head), line.trim()),
@@ -1245,6 +1251,9 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
         } else if !have_refs && let Some(refs) = parse_refs_line(line) {
             meta.refs = refs;
             have_refs = true;
+        } else if !have_entries && line == "%%ambient-entries%%" {
+            meta.entries = true;
+            have_entries = true;
         } else if !have_synopsis && let Some(words) = parse_one_line("synopsis", line, 300) {
             meta.synopsis = words;
             have_synopsis = true;
@@ -1259,7 +1268,7 @@ pub fn split_note_meta(body: &str) -> (String, NoteMeta) {
             None => return (String::new(), meta),
         }
     }
-    if !have_tags && !have_link && !have_refs && !have_synopsis && !have_status {
+    if !have_tags && !have_link && !have_refs && !have_synopsis && !have_status && !have_entries {
         return (body.to_owned(), meta);
     }
     (rest.to_owned(), meta)
@@ -1302,6 +1311,9 @@ pub fn join_meta(prose: &str, meta: &NoteMeta) -> String {
         .collect();
     if !refs.is_empty() {
         add(format!("%%ambient-refs: {}%%", refs.join(", ")));
+    }
+    if meta.entries {
+        add("%%ambient-entries%%".to_owned());
     }
     for (name, words, most) in [
         ("synopsis", &meta.synopsis, 300),
@@ -1661,6 +1673,22 @@ mod tests {
         assert!(meta.link.is_empty());
         assert_eq!(join_note_meta("p", &[], "https://x.org/%41", &[]), "p");
         assert_eq!(join_note_meta("p", &[], "", &[]), "p");
+    }
+
+    #[test]
+    fn a_reference_list_is_one_hidden_line_and_its_headings_stay_prose() {
+        use super::{NoteMeta, join_meta, split_note_meta};
+        let meta = NoteMeta {
+            entries: true,
+            ..NoteMeta::default()
+        };
+        let sealed = join_meta("## Maya\naliases: Mia", &meta);
+        assert_eq!(sealed, "## Maya\naliases: Mia\n%%ambient-entries%%");
+        let (prose, back) = split_note_meta(&sealed);
+        assert_eq!(prose, "## Maya\naliases: Mia");
+        assert!(back.entries);
+        // Without the line the note is not a list, and nothing is made up.
+        assert!(!split_note_meta("## Maya").1.entries);
     }
 
     #[test]

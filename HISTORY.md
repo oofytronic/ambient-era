@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-05 — a note can be a reference list, and its names show in other notes
+
+The owner asked for inner structure that words elsewhere can point at, and to see a Markdown form and a form-first one. A note flagged with the hidden line `%%ambient-entries%%` is a reference list: its headings are entries, `key: value` lines after a heading are fields, and `aliases:` gives other words. A single word that is a name or alias is underlined in notes where the list applies (a list with no tags applies everywhere, otherwise to its groups), and pointing at it shows a card. A panel form edits the same Markdown, so it exports as plain headings. [ADR-0010](docs/adr/0010-a-reference-list-is-headings-in-a-note.md). Multi-word names, `Note#Section` links, rename rewriting, edit-in-card and graph counts are not built. Nothing was seen in a real window; headless screenshots only.
+
 ## 2026-12-05 — the Tasks groups are only task groups, and the title does not show them
 
 The owner wanted the Groups section of the Tasks tab to hold only the groups written on tasks, and the notes' groups to stay with the notes. Notes in the Tasks left panel are now a hierarchy like the Notes tab's (the groups, then the notes with tasks in them, each with its open count), and pressing a group there shows the tasks of the notes in it. Groups is only what is written on tasks. The `#group` is not part of a task's title after it is added: the title is the words, and the line is still written with the `#group` in it, so it shows only in the note's Markdown or an export. The task panel has a Groups row with chips and a field with an Add button, so nothing has to be typed with a `#`. A `#group` typed into the words is moved out of the title. This supersedes the note's tags counting for a task in [ADR-0008](docs/adr/0008-a-task-can-carry-its-own-tag.md). Seen only in tests.

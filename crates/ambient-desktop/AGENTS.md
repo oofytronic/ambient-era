@@ -177,3 +177,7 @@ A free place in the calendar (`free_place` in `calendar.rs`) sends `CalSlot { da
 ## Groups written on a task
 
 `taskmeta::inline_tags` reads `#group` words from a task line, `strip_tags` takes them out, and `markdown::task_words` (the title everywhere) has them stripped while `markdown::task_tags` reads them. `LabelParts` carries `tags` separately from `words` and writes them after the words, so editing a title never drops them. `TaskView::Group` is only the groups written on tasks, and `TaskView::NoteGroup` is a notes group's tasks, shown in the Notes section by `task_note_rows` with `group_outline`. Do not make a note's tags count as a task's groups, and do not show the `#` in a title. See ADR-0008.
+
+## Reference lists
+
+`entries.rs` parses a list note (headings, `key: value` fields, `aliases:`) and rewrites it; `entry_view.rs` holds the index, the hover card, and the panel form. The flag is `NoteMeta.entries`, stored as the hidden `%%ambient-entries%%` line. The form must write back plain Markdown, so the note stays readable anywhere. Keep it generic: no feature may assume the entries are characters. See ADR-0010.

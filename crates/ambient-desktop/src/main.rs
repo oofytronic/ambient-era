@@ -33,6 +33,8 @@ mod clock;
 mod context;
 mod dates;
 mod due;
+mod entries;
+mod entry_view;
 mod export;
 mod export_view;
 mod files;
@@ -373,6 +375,18 @@ struct App {
     cal_slot: Option<u32>,
     /// The card for adding a task on a day is up.
     cal_pop: bool,
+    /// The open note is a reference list: its headings are entries other notes can show.
+    is_list: bool,
+    /// Every entry of every reference list.
+    entries: Vec<entries::Entry>,
+    /// The words of the entries that apply to the open note.
+    entry_words: Arc<BTreeSet<String>>,
+    /// The entry name the pointer is on in the writing, and where.
+    entry_hover: Option<(String, iced::Point)>,
+    /// What the form shows for the entry at the caret while it is typed in.
+    entry_draft: Option<entry_view::EntryDraft>,
+    /// The name typed for a new entry.
+    entry_new: String,
     /// What is typed in the field that adds a group to the picked task.
     task_tag_draft: String,
     cal_mini: Option<(i32, u32)>,
@@ -617,6 +631,19 @@ enum Message {
     TaskFromChat(String),
     /// Put the words of a chat message into the open note, as a quotation.
     QuoteIntoNote(String),
+    /// The pointer is on the name of a reference entry in the writing, or has left it.
+    EntryHover(Option<(String, f32, f32)>),
+    ToggleReferenceList,
+    EntryName(String),
+    EntryAliases(String),
+    EntryFieldKey(usize, String),
+    EntryFieldValue(usize, String),
+    EntryAddField,
+    EntryRemoveField(usize),
+    EntryNewDraft(String),
+    EntryNew,
+    /// Make an entry in a reference list from these words.
+    EntryFromWords(String),
     /// Put a reaction on a chat message, or take yours back.
     React {
         id: String,
@@ -1627,6 +1654,12 @@ impl App {
             cal_draft: String::new(),
             cal_slot: None,
             cal_pop: false,
+            is_list: false,
+            entries: Vec::new(),
+            entry_words: Arc::new(BTreeSet::new()),
+            entry_hover: None,
+            entry_draft: None,
+            entry_new: String::new(),
             task_tag_draft: String::new(),
             cal_mini: None,
             context: None,
@@ -2243,6 +2276,40 @@ impl App {
             }
             Message::TaskFromChat(words) => self.task_from_message(&words),
             Message::QuoteIntoNote(words) => self.quote_into_note(&words),
+            Message::EntryHover(at) => {
+                self.entry_hover = at.map(|(word, x, y)| (word, iced::Point::new(x, y)));
+                Task::none()
+            }
+            Message::ToggleReferenceList => {
+                self.toggle_reference_list();
+                Task::none()
+            }
+            Message::EntryName(name) => self.entry_edit(|draft| draft.name = name),
+            Message::EntryAliases(typed) => self.entry_edit(|draft| draft.aliases = typed),
+            Message::EntryFieldKey(at, typed) => self.entry_edit(|draft| {
+                if let Some(each) = draft.fields.get_mut(at) {
+                    each.0 = typed;
+                }
+            }),
+            Message::EntryFieldValue(at, typed) => self.entry_edit(|draft| {
+                if let Some(each) = draft.fields.get_mut(at) {
+                    each.1 = typed;
+                }
+            }),
+            Message::EntryAddField => self.entry_edit(|draft| {
+                draft.fields.push(("field".to_owned(), String::new()));
+            }),
+            Message::EntryRemoveField(at) => self.entry_edit(|draft| {
+                if at < draft.fields.len() {
+                    draft.fields.remove(at);
+                }
+            }),
+            Message::EntryNewDraft(typed) => {
+                self.entry_new = typed;
+                Task::none()
+            }
+            Message::EntryNew => self.entry_new(),
+            Message::EntryFromWords(words) => self.entry_from_words(&words),
             Message::React { id, mark, on } => {
                 self.react(&id, &mark, on);
                 Task::none()
@@ -3986,6 +4053,9 @@ impl App {
                     .align_y(iced::alignment::Vertical::Bottom)
                     .padding(16),
             );
+        }
+        if let Some(card) = self.entry_layer() {
+            layers = layers.push(card);
         }
         if let Some(menu) = self.context_layer() {
             layers = layers.push(menu);
@@ -8987,7 +9057,10 @@ impl App {
             book.list_held()
         };
         match found {
-            Ok(notes) => self.catalog = notes,
+            Ok(notes) => {
+                self.catalog = notes;
+                self.refresh_entries();
+            }
             Err(err) => self.message = err.to_string(),
         }
         if self
@@ -9599,6 +9672,7 @@ impl App {
         self.link.clear();
         self.refs.clear();
         self.synopsis.clear();
+        self.is_list = false;
         self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
@@ -9629,6 +9703,7 @@ impl App {
                 refs: self.refs.clone(),
                 synopsis: self.synopsis.clone(),
                 status: self.status.clone(),
+                entries: self.is_list,
             },
         )
     }
@@ -9640,9 +9715,13 @@ impl App {
         self.refs = meta.refs;
         self.synopsis = meta.synopsis;
         self.status = meta.status;
+        self.is_list = meta.entries;
+        self.entry_hover = None;
+        self.entry_draft = None;
         self.link_draft.clear();
         self.tag_draft.clear();
         self.body.load(&prose);
+        self.refresh_entry_words();
     }
 
     fn editor_dirty(&self) -> bool {
@@ -10149,6 +10228,7 @@ impl App {
         self.devices = book.devices_held().unwrap_or_default();
         if let Ok(notes) = book.list_held() {
             self.catalog = notes;
+            self.refresh_entries();
             self.refresh_shown();
         }
         self.notebook = Some(book);
@@ -10299,6 +10379,7 @@ impl App {
                 if content_arrived(&detail) {
                     if !installed {
                         self.catalog = notes;
+                        self.refresh_entries();
                         self.refresh_shown();
                     }
                     if self.screen == Screen::Tasks {
@@ -11975,6 +12056,7 @@ impl App {
     fn editor_page(&self) -> Element<'_, Message> {
         markdown::set_known_links(self.known_links.clone());
         markdown::set_misspellings(Arc::clone(&self.misspellings));
+        markdown::set_entry_words(Arc::clone(&self.entry_words));
         let dragging = self.pointer_down && self.drag_from.is_some();
         // The note suggestions while a `[[` is open float under the line being typed in.
         let menu = markdown::open_wiki(&self.body.text(), self.body.caret_byte())
@@ -12348,6 +12430,7 @@ impl App {
         let ink = self.ink();
         let saved = self.selected.is_some();
         block = block.push(self.about_this_note("panel-synopsis"));
+        block = block.push(self.entry_panel());
         let mut facts = column![].spacing(10).padding([0, 8]);
         let mut shown_any = false;
         for (key, label) in NOTE_FACTS {
@@ -13681,6 +13764,7 @@ impl App {
         self.link.clear();
         self.refs.clear();
         self.synopsis.clear();
+        self.is_list = false;
         self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
@@ -13744,6 +13828,7 @@ impl App {
         self.link.clear();
         self.refs.clear();
         self.synopsis.clear();
+        self.is_list = false;
         self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
@@ -14002,6 +14087,7 @@ impl App {
             self.tag = None;
         }
         self.catalog = notes;
+        self.refresh_entries();
         self.refresh_shown();
         self.post_side();
         if self.screen == Screen::Tasks {
@@ -14564,7 +14650,7 @@ impl App {
         self.tags.clear();
         self.link.clear();
         self.refs.clear();
-        self.synopsis.clear();
+        self.drop_entries();
         self.status.clear();
         self.link_draft.clear();
         self.tag_draft.clear();
@@ -22484,6 +22570,58 @@ mod app_tests {
             kids: (0, 0),
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_reference_list_is_revised_by_a_form_and_its_names_show_in_other_notes() {
+        let _turn = one_at_a_time();
+        let dir = folder("reference-list");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let _ = app.update(Message::NewNote);
+        let _ = app.update(Message::ToggleReferenceList);
+        assert!(app.is_list);
+        // Add an entry, then revise it with the form, as typed.
+        let _ = app.update(Message::EntryNewDraft("Maya Chen".to_owned()));
+        let _ = app.update(Message::EntryNew);
+        assert!(
+            app.body.text().contains("## Maya Chen"),
+            "{}",
+            app.body.text()
+        );
+        let _ = app.update(Message::EntryAliases("Maya, ".to_owned()));
+        let _ = app.update(Message::EntryAliases("Maya, Mia".to_owned()));
+        let _ = app.update(Message::EntryAddField);
+        let _ = app.update(Message::EntryFieldKey(0, "role".to_owned()));
+        let _ = app.update(Message::EntryFieldValue(0, "lantern keeper".to_owned()));
+        let text = app.body.text();
+        let found = super::entries::parse(&text, "list");
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(found[0].aliases, ["Maya", "Mia"], "{text}");
+        assert_eq!(
+            found[0].fields,
+            [("role".to_owned(), "lantern keeper".to_owned())]
+        );
+        drop(app.view());
+        // A field can be removed and the name changed.
+        let _ = app.update(Message::EntryRemoveField(0));
+        let _ = app.update(Message::EntryName("Maya Chen-Ro".to_owned()));
+        let found = super::entries::parse(&app.body.text(), "list");
+        assert!(found[0].fields.is_empty() && found[0].name == "Maya Chen-Ro");
+        // Another note shows the names, and pointing at one brings up the card.
+        app.entries = found;
+        app.is_list = false;
+        app.body.load("Mia waved at the harbor.");
+        app.refresh_entry_words();
+        assert!(app.entry_words.contains("maya") && app.entry_words.contains("mia"));
+        assert_eq!(app.entries_named("mia").len(), 1);
+        let _ = app.update(Message::EntryHover(Some(("mia".to_owned(), 200.0, 200.0))));
+        assert!(app.entry_layer().is_some(), "the card is drawn");
+        drop(app.view());
+        let _ = app.update(Message::EntryHover(None));
+        assert!(app.entry_layer().is_none());
+        // A list that applies to a group does not apply to a note outside it.
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
