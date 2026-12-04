@@ -3102,8 +3102,8 @@ struct Row {
 }
 
 /// Tab and Shift+Tab: nest the list items the caret is in, or the ones a selection covers, one
-/// level, or bring them out one. `None` when none of those lines is a list item, so the key does
-/// nothing in a paragraph.
+/// level, or bring them out one. A line of plain writing is indented by an em space instead.
+/// `None` when no line can move, such as a heading alone.
 pub(super) fn shift_items(text: &str, cursor: &text_editor::Cursor, back: bool) -> Option<Change> {
     shift_items_inner(text, cursor, back).map(|change| renumbered(text, change))
 }
@@ -3169,7 +3169,7 @@ fn shift_items_inner(text: &str, cursor: &text_editor::Cursor, back: bool) -> Op
 /// back as it was with a step of 0.
 fn shift_line(line: &str, back: bool) -> (String, usize, bool) {
     if list_parts(line).is_none() {
-        return (line.to_owned(), 0, false);
+        return shift_prose(line, back);
     }
     if back {
         let step = if line.starts_with('\t') {
@@ -3187,6 +3187,33 @@ fn shift_line(line: &str, back: bool) -> (String, usize, bool) {
         ITEM_INDENT,
         true,
     )
+}
+
+/// The indent of a paragraph: one em space. It is not a space or a tab, so Markdown never reads a
+/// paragraph that begins with it as code, and every other reader shows it as an indent.
+const PARAGRAPH_INDENT: char = '\u{2003}';
+
+/// A line of plain writing moved in or out by one indent. A line that Markdown gives a meaning by
+/// its first character (a heading, a quote, a table row, a rule, a fence) is left as it was.
+fn shift_prose(line: &str, back: bool) -> (String, usize, bool) {
+    let width = PARAGRAPH_INDENT.len_utf8();
+    if back {
+        return match line.strip_prefix(PARAGRAPH_INDENT) {
+            Some(rest) => (rest.to_owned(), width, false),
+            None => (line.to_owned(), 0, false),
+        };
+    }
+    let first = line.trim_start_matches(PARAGRAPH_INDENT).chars().next();
+    let plain = first.is_some_and(|ch| {
+        !matches!(
+            ch,
+            '#' | '>' | '|' | '`' | '-' | '*' | '_' | '=' | '~' | ' ' | '\t'
+        )
+    });
+    if !plain {
+        return (line.to_owned(), 0, false);
+    }
+    (format!("{PARAGRAPH_INDENT}{line}"), width, true)
 }
 
 /// `list_parts` does not read an item indented further than this.
@@ -8141,9 +8168,8 @@ mod tests {
         let tabbed = "\t- one";
         let change = super::shift_items(tabbed, &cursor_at(tabbed, 4), true).expect("tab");
         assert_eq!(after(tabbed, &change).0, "- one");
-        // Nothing to bring out, nothing to nest in a paragraph, and nesting stops at a limit.
+        // Nothing to bring out, and nesting stops at a limit.
         assert!(super::shift_items("- one", &cursor_at("- one", 3), true).is_none());
-        assert!(super::shift_items("plain", &cursor_at("plain", 2), false).is_none());
         let deep = format!("{}- x", " ".repeat(24));
         assert!(super::shift_items(&deep, &cursor_at(&deep, 28), false).is_none());
         // An ordered item and a task nest the same way.
@@ -8158,7 +8184,7 @@ mod tests {
         // From inside the first item to inside the last.
         let change = super::shift_items(text, &selecting(text, 2, 17), false).expect("block");
         let (next, caret, anchor) = after(text, &change);
-        assert_eq!(next, "  - a\n  - b\nplain\n  - c");
+        assert_eq!(next, "  - a\n  - b\n\u{2003}plain\n  - c");
         // The selection still covers the same words.
         assert_eq!(anchor.map(|at| &next[at..=at]), Some("a"));
         assert_eq!(&next[caret - 1..caret], "c");
@@ -8174,6 +8200,24 @@ mod tests {
         let two = "- a\n- b";
         let change = super::shift_items(two, &selecting(two, 0, 4), false).expect("first only");
         assert_eq!(after(two, &change).0, "  - a\n- b");
+    }
+
+    #[test]
+    fn tab_indents_a_paragraph_with_an_em_space_that_markdown_does_not_read_as_code() {
+        let change = super::shift_items("plain", &cursor_at("plain", 2), false).expect("indents");
+        let (indented, caret, _) = after("plain", &change);
+        assert_eq!(indented, "\u{2003}plain");
+        assert_eq!(caret, 5, "the caret stays on its letter");
+        let change = super::shift_items(&indented, &cursor_at(&indented, 5), true).expect("out");
+        assert_eq!(after(&indented, &change).0, "plain");
+        assert!(super::shift_items("plain", &cursor_at("plain", 2), true).is_none());
+        // A line Markdown gives a meaning to by its first character is not moved.
+        for line in ["# Heading", "> quote", "| a | b |", "---", "```"] {
+            assert!(
+                super::shift_items(line, &cursor_at(line, 3), false).is_none(),
+                "{line}"
+            );
+        }
     }
 
     #[test]

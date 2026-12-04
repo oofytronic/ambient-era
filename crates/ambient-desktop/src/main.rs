@@ -15030,8 +15030,14 @@ impl App {
             ("Ctrl or Cmd + E", "Code"),
             ("Ctrl or Cmd + Shift + X", "Strike"),
             ("Ctrl or Cmd + Shift + H", "Highlight"),
-            ("Tab", "Nest a list item, or every one you have selected"),
-            ("Shift + Tab", "Bring a list item out one level"),
+            (
+                "Tab",
+                "Nest a list item, indent a paragraph, or do it for every line selected",
+            ),
+            (
+                "Shift + Tab",
+                "Bring a list item out one level, or take a paragraph indent out",
+            ),
             (
                 "Enter on an empty item",
                 "End the list, or step a nested item out",
