@@ -91,6 +91,53 @@ pub(crate) fn with_priority(words: &str, priority: Option<Priority>) -> String {
     }
 }
 
+/// The tags written in a task's words, `#business` or `#business/tech`, in the order written, each
+/// once and without the mark. A word is a tag only when it is `#` and then letters, digits, `-`,
+/// `_`, and `/` between parts, starting with a letter or digit and not all digits (so `#12` is a
+/// number, not a tag). Nothing else in the words is touched.
+pub(crate) fn inline_tags(words: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for token in words.split_whitespace() {
+        let Some(tag) = token.strip_prefix('#') else {
+            continue;
+        };
+        let parts_ok = !tag.is_empty()
+            && tag.split('/').all(|part| {
+                part.chars().next().is_some_and(char::is_alphanumeric)
+                    && part
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+            });
+        if parts_ok
+            && !tag.chars().all(|c| c.is_ascii_digit())
+            && !found.iter().any(|have| have.eq_ignore_ascii_case(tag))
+        {
+            found.push(tag.to_owned());
+        }
+    }
+    found
+}
+
+/// The words with `#tag` put on the end, or, if the words already have it, taken out. The rest
+/// of the words are kept as they were, and the comparison ignores case.
+pub(crate) fn toggle_tag(words: &str, tag: &str) -> String {
+    let marked = format!("#{tag}");
+    let has = words
+        .split_whitespace()
+        .any(|word| word.eq_ignore_ascii_case(&marked));
+    if has {
+        words
+            .split_whitespace()
+            .filter(|word| !word.eq_ignore_ascii_case(&marked))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else if words.trim().is_empty() {
+        marked
+    } else {
+        format!("{} {marked}", words.trim())
+    }
+}
+
 /// What was found in a typed line.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Quick {
@@ -725,5 +772,38 @@ mod tests {
         assert_eq!(found.priority, Some(Priority::One));
         assert_eq!(found.words, "file taxes");
         assert!(found.found);
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::{inline_tags, toggle_tag};
+
+    #[test]
+    fn a_tag_is_a_hash_and_a_path_and_a_number_is_not_one() {
+        assert_eq!(
+            inline_tags("fix the build #business/tech !2 #Home #home #12 # #- #a//b"),
+            ["business/tech", "Home"]
+        );
+        assert!(inline_tags("no tags, just c# and a#b").is_empty());
+    }
+
+    #[test]
+    fn toggling_a_tag_puts_it_on_the_end_or_takes_it_out_and_keeps_the_rest() {
+        let on = toggle_tag("fix the build", "business/tech");
+        assert_eq!(on, "fix the build #business/tech");
+        assert_eq!(toggle_tag(&on, "Business/Tech"), "fix the build");
+        assert_eq!(toggle_tag("", "home"), "#home");
+    }
+}
+
+#[cfg(test)]
+mod tag_parse_tests {
+    #[test]
+    fn typing_a_tag_in_the_quick_field_keeps_it_in_the_words() {
+        let today = crate::dates::Date::new(2026, 11, 20).expect("a day");
+        let read = super::parse("fix the build #business/tech tomorrow !1", today, 600);
+        assert!(read.words.contains("#business/tech"), "{}", read.words);
+        assert_eq!(read.priority, Some(super::Priority::One));
     }
 }

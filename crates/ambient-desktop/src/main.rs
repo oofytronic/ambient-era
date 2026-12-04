@@ -863,6 +863,12 @@ enum Message {
         line: usize,
         priority: Option<taskmeta::Priority>,
     },
+    /// Put a tag on a task's words, or take it off.
+    ToggleTaskTag {
+        id: String,
+        line: usize,
+        tag: String,
+    },
     SetTaskDue {
         id: String,
         line: usize,
@@ -3172,6 +3178,9 @@ impl App {
                     parts.priority = priority.or(parts.priority);
                 })
             }
+            Message::ToggleTaskTag { id, line, tag } => self.edit_task_label(&id, line, |parts| {
+                parts.words = taskmeta::toggle_tag(&parts.words, &tag);
+            }),
             Message::SetTaskPriority { id, line, priority } => {
                 self.edit_task_label(&id, line, |parts| parts.priority = priority)
             }
@@ -4394,10 +4403,7 @@ impl App {
         let mut groups: BTreeMap<String, (String, usize, std::collections::BTreeSet<usize>)> =
             BTreeMap::new();
         for (index, task) in self.tasks.iter().enumerate() {
-            let Some(note) = self.catalog.iter().find(|note| note.id == task.note_id) else {
-                continue;
-            };
-            for tag in &note.tags {
+            for tag in &self.task_tags(task) {
                 let parts = tag_path(tag);
                 for at in 0..parts.len() {
                     let key = group_key(parts.get(..=at).unwrap_or(&[]));
@@ -5676,13 +5682,22 @@ impl App {
             TaskView::Overdue => !task.done && state == Some(due::State::Late),
             TaskView::Upcoming => !task.done && state == Some(due::State::Later),
             TaskView::NoDate => !task.done && state.is_none(),
-            TaskView::Group(key) => self
-                .catalog
-                .iter()
-                .find(|note| note.id == task.note_id)
-                .is_some_and(|note| in_group(&note.tags, key)),
+            TaskView::Group(key) => in_group(&self.task_tags(task), key),
             TaskView::Note(id) => task.note_id == *id,
         }
+    }
+
+    /// The tags a task is under: the tags of its note, and any written in its own words. The
+    /// views group by these, so a task can be sorted into a group its note is not in.
+    fn task_tags(&self, task: &TaskRow) -> Vec<String> {
+        let mut tags = self
+            .catalog
+            .iter()
+            .find(|note| note.id == task.note_id)
+            .map(|note| note.tags.clone())
+            .unwrap_or_default();
+        tags.extend(taskmeta::inline_tags(&markdown::task_words(&task.text)));
+        tags
     }
 
     /// Search, hide done, clear done, and the Tasks note, in a row over the list.
@@ -22295,6 +22310,35 @@ mod app_tests {
             kids: (0, 0),
             text: text.to_owned(),
         }
+    }
+
+    #[test]
+    fn a_tag_in_a_tasks_words_puts_it_in_that_group_without_its_note_being_there() {
+        use super::TaskView;
+        let _turn = one_at_a_time();
+        let dir = folder("task-inline-tags");
+        let mut app = open_app(&dir);
+        pinned(&mut app, 10 * 60);
+        app.catalog = vec![summary("biz", &["Business"]), summary("home", &[])];
+        app.tasks = vec![
+            task_row("biz", 0, false, "plain"),
+            task_row("biz", 1, false, "fix the build #business/tech"),
+            task_row("home", 0, false, "pay a bill #Business/General !2"),
+            task_row("home", 1, false, "call #12 back"),
+        ];
+        let ids = |app: &App, key: &str| -> Vec<String> {
+            app.tasks
+                .iter()
+                .filter(|task| app.in_view(task, &TaskView::Group(key.to_owned())))
+                .map(|task| format!("{}{}", task.note_id, task.line))
+                .collect()
+        };
+        assert_eq!(ids(&app, "business"), ["biz0", "biz1", "home0"]);
+        assert_eq!(ids(&app, "business/tech"), ["biz1"]);
+        assert_eq!(ids(&app, "business/general"), ["home0"]);
+        assert!(ids(&app, "12").is_empty(), "a number is not a tag");
+        drop(app.view());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

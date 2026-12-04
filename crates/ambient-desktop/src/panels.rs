@@ -148,6 +148,7 @@ impl App {
         ]
         .spacing(14);
         body = body.push(Self::priority_block(task, ink.muted));
+        body = body.push(self.tag_block(task, ink.muted));
         body = body.push(self.due_block(task, ink.muted));
         body = body.push(self.task_subtasks(task));
         let cites = markdown::task_cites(&task.text);
@@ -188,6 +189,58 @@ impl App {
             "Remove this task".to_owned(),
             Message::RemoveTask { id, line },
         ))
+    }
+
+    /// Tags: the ones written in the task's words, to take off, and the ones already used
+    /// elsewhere, to put on. A tag here sorts the task into that group in the views without its
+    /// note being in it.
+    fn tag_block<'a>(&'a self, task: &'a TaskRow, muted: Color) -> Element<'a, Message> {
+        let (id, line) = (task.note_id.clone(), task.line);
+        let own = super::taskmeta::inline_tags(&markdown::task_words(&task.text));
+        let mut known: Vec<String> = Vec::new();
+        for note in &self.catalog {
+            for tag in &note.tags {
+                known.push(tag.clone());
+            }
+        }
+        for each in &self.tasks {
+            known.extend(super::taskmeta::inline_tags(&markdown::task_words(
+                &each.text,
+            )));
+        }
+        known.sort_by_key(|tag| tag.to_lowercase());
+        known.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        let chip = |tag: &str, on: bool| -> Element<'a, Message> {
+            button(text(format!("#{tag}")).size(13))
+                .padding([4, 10])
+                .on_press(Message::ToggleTaskTag {
+                    id: id.clone(),
+                    line,
+                    tag: tag.to_owned(),
+                })
+                .style(list_row(on))
+                .into()
+        };
+        let mut chips = row![].spacing(6);
+        for tag in &own {
+            chips = chips.push(chip(tag, true));
+        }
+        for tag in known
+            .iter()
+            .filter(|tag| !own.iter().any(|have| have.eq_ignore_ascii_case(tag)))
+            .take(8)
+        {
+            chips = chips.push(chip(tag, false));
+        }
+        column![
+            caption("Tags", muted),
+            chips.wrap().vertical_spacing(6),
+            text("Or write #tag, or #group/part, in the words.")
+                .size(12)
+                .color(muted),
+        ]
+        .spacing(6)
+        .into()
     }
 
     /// Priority: the four choices, the one it has marked.

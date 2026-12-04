@@ -173,3 +173,7 @@ The synopsis and status are the third dropdown in the note's bar (`MetaMenu::Abo
 ## Adding a task from the calendar
 
 A free place in the calendar (`free_place` in `calendar.rs`) sends `CalSlot { day, minutes }`, with `None` for the all-day row. That sets `cal_pop`, and `modal()` draws `cal_pop_card`: the day and time are chosen with `CalPopDay` and `CalPopTime`, and `CalAdd` is the same function as before, so a time or a repeat in the typed words wins. `cal_pop` is cleared by `CloseOverlays` and by a successful add, and `overlay_open` includes it so Escape reaches it. Do not put a second add field back at the top of the timeline.
+
+## Tags written in a task
+
+`taskmeta::inline_tags` reads `#tag` words from a task's words and `toggle_tag` puts one on or takes it off. `App::task_tags` is the note's tags and those, and `in_view` for `TaskView::Group` and the Groups list in the left panel use it, so grouping is the view's job. The words keep the tag. Do not add a second tag list for tasks. See ADR-0008.
