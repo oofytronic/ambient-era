@@ -1345,8 +1345,7 @@ fn queue_pushes(
                 continue;
             }
             let mut ikm = [0_u8; 32];
-            getrandom::fill(&mut ikm)
-                .map_err(|_| CliError::message("random source failed"))?;
+            getrandom::fill(&mut ikm).map_err(|_| CliError::message("random source failed"))?;
             let blob = seal_blob(&member.encryption_key, &member.mailbox, wire, &ikm)
                 .map_err(|_| CliError::message("could not seal"))?;
             ikm.fill(0);

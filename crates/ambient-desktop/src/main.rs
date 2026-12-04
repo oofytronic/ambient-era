@@ -32,6 +32,7 @@ mod calendar;
 mod clock;
 mod context;
 mod dates;
+mod diff;
 mod due;
 mod entries;
 mod entry_view;
@@ -46,6 +47,7 @@ mod lane;
 mod markdown;
 mod panels;
 mod profile;
+mod snapshots;
 mod split_view;
 mod table;
 mod taskmeta;
@@ -430,6 +432,12 @@ struct App {
     list_drag: Option<ListDrag>,
     /// The synopsis being written on a card of the board: the note and what is typed so far.
     card_edit: Option<(String, String)>,
+    /// Names given to versions of notes, by the version's id. Kept on this computer.
+    version_names: BTreeMap<String, String>,
+    /// The version being named: its id and what is typed so far.
+    version_naming: Option<(String, String)>,
+    /// The version shown side by side with the note as it is now.
+    compare: Option<String>,
     /// A selection waiting for a chat to be chosen: its words and the lines it covers.
     send_part: Option<(String, usize, usize)>,
     /// The note whose row the pointer is over, so its delete button shows.
@@ -625,6 +633,14 @@ enum Message {
     SetTarget,
     /// Press the status of a note on the board: the next one.
     CycleStatus(String),
+    /// Start giving a version of the open note a name.
+    NameVersionStart(String),
+    /// The name of that version, as typed.
+    NameVersionDraft(String),
+    /// Keep the name.
+    NameVersionDone,
+    /// Show a version beside the note as it is now, or go back to the list.
+    CompareVersion(Option<String>),
     /// Start writing the synopsis on a card of the board.
     CardSynopsisStart(String),
     /// The synopsis on a card, as typed.
@@ -1641,6 +1657,9 @@ impl App {
             orders: BTreeMap::new(),
             list_drag: None,
             card_edit: None,
+            version_names: BTreeMap::new(),
+            version_naming: None,
+            compare: None,
             folded: BTreeSet::new(),
             pinned: Vec::new(),
             palette: None,
@@ -1796,6 +1815,7 @@ impl App {
         app.drafts = profile::load_drafts(&app.dir);
         app.orders = profile::load_order(&app.dir);
         app.targets = profile::load_targets(&app.dir);
+        app.version_names = profile::load_version_names(&app.dir);
         app.book = profile::load_book(&app.dir);
         app.my_words = profile::load_words(&app.dir).into_iter().collect();
         if !app.my_words.is_empty() {
@@ -2275,6 +2295,24 @@ impl App {
                 Task::none()
             }
             Message::CycleStatus(id) => self.cycle_status(&id),
+            Message::NameVersionStart(version) => {
+                self.start_naming(&version);
+                iced::widget::operation::focus(iced::widget::Id::new("version-name"))
+            }
+            Message::NameVersionDraft(words) => {
+                if let Some((_, draft)) = &mut self.version_naming {
+                    *draft = words.chars().take(60).collect();
+                }
+                Task::none()
+            }
+            Message::NameVersionDone => {
+                self.finish_naming();
+                Task::none()
+            }
+            Message::CompareVersion(version) => {
+                self.compare = version;
+                Task::none()
+            }
             Message::CardSynopsisStart(id) => self.start_card_synopsis(&id),
             Message::CardSynopsis(words) => {
                 if let Some((_, draft)) = &mut self.card_edit {
@@ -3563,6 +3601,8 @@ impl App {
                 self.leave_group_view();
                 self.leave_group_edit();
                 self.history_open = !self.history_open;
+                self.compare = None;
+                self.version_naming = None;
                 self.deleted_open = false;
                 self.graph_open = false;
                 self.graph = None;
@@ -9234,6 +9274,9 @@ impl App {
             .align_y(iced::Alignment::Center)
             .into()
         };
+        if let Some(version) = &self.compare {
+            return self.compare_pane(version);
+        }
         let now = clock::now_ms();
         let mut list = column![].spacing(10).width(Fill);
         if self.versions.is_empty() {
@@ -9299,24 +9342,31 @@ impl App {
                 Message::RestoreVersion(item.version.clone()),
             ));
         }
-        container(
-            row![
-                column![
-                    text(title).font(serif()).size(17),
-                    text(first).size(13).color(ink.muted),
-                    text(who).size(12).color(ink.muted),
-                ]
-                .spacing(2)
-                .width(Fill),
-                actions,
-            ]
-            .spacing(12)
-            .align_y(iced::Alignment::Center),
-        )
-        .padding(12)
-        .width(Fill)
-        .style(card_style)
-        .into()
+        let mut words = column![].spacing(2).width(Fill);
+        if let Some(badge) = self.version_badge(&item.version) {
+            words = words.push(badge);
+        }
+        words = words
+            .push(text(title).font(serif()).size(17))
+            .push(text(first).size(13).color(ink.muted))
+            .push(text(who).size(12).color(ink.muted));
+        let actions = row![self.version_extra(item), actions]
+            .spacing(4)
+            .align_y(iced::Alignment::Center);
+        let mut card = column![
+            row![words, actions]
+                .spacing(12)
+                .align_y(iced::Alignment::Center)
+        ]
+        .spacing(8);
+        if let Some(naming) = self.naming_row(&item.version) {
+            card = card.push(naming);
+        }
+        container(card)
+            .padding(12)
+            .width(Fill)
+            .style(card_style)
+            .into()
     }
 
     /// The notes that were deleted, each with its last words and a button to bring it back.
@@ -25934,6 +25984,50 @@ mod app_tests {
         drop(app.view());
         let _ = app.update(Message::RestoreNote("nope".to_owned()));
         assert!(!app.saving);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_version_can_be_named_and_set_beside_the_note_as_it_is() {
+        let _turn = one_at_a_time();
+        let dir = folder("version-names");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let (id, _) = write_snapshot(&dir, None, "Plan", "one\ntwo\nthree").expect("note");
+        let _ = write_snapshot(&dir, Some(&id), "Plan", "one\nTWO\nthree\nfour").expect("edit");
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::Select(id));
+        let _ = app.update(Message::ToggleHistory);
+        let old = app.versions[1].version.clone();
+        // A name is kept on this computer, trimmed, and shown on the version.
+        let _ = app.update(Message::NameVersionStart(old.clone()));
+        let _ = app.update(Message::NameVersionDraft(
+            "  before   the rewrite ".to_owned(),
+        ));
+        drop(app.view());
+        let _ = app.update(Message::NameVersionDone);
+        assert_eq!(app.version_name(&old), Some("before the rewrite"));
+        assert_eq!(
+            super::profile::load_version_names(&dir)
+                .get(&old)
+                .map(String::as_str),
+            Some("before the rewrite")
+        );
+        drop(app.view());
+        // The comparison draws, against the newest, and the list comes back.
+        let _ = app.update(Message::CompareVersion(Some(old.clone())));
+        drop(app.view());
+        let _ = app.update(Message::Resized(iced::Size::new(420.0, 760.0)));
+        drop(app.view());
+        let _ = app.update(Message::Resized(iced::Size::new(1100.0, 760.0)));
+        let _ = app.update(Message::CompareVersion(None));
+        assert!(app.compare.is_none());
+        // A name typed empty takes the name away.
+        let _ = app.update(Message::NameVersionStart(old.clone()));
+        let _ = app.update(Message::NameVersionDraft(String::new()));
+        let _ = app.update(Message::NameVersionDone);
+        assert!(app.version_name(&old).is_none());
+        assert!(super::profile::load_version_names(&dir).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

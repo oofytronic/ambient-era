@@ -507,6 +507,42 @@ pub(super) fn store_targets(
     fs::write(dir.join("targets"), text).map_err(|_| "could not write the targets".to_owned())
 }
 
+/// The names given to versions of notes: a version's id, then its name. Not sealed and not sent,
+/// so they stay on this computer.
+pub(super) fn load_version_names(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut found = std::collections::BTreeMap::new();
+    let Ok(text) = fs::read_to_string(dir.join("version_names")) else {
+        return found;
+    };
+    for line in text.lines().skip(1) {
+        if let Some((id, name)) = line.split_once('\t')
+            && !id.is_empty()
+            && !name.trim().is_empty()
+        {
+            found.insert(id.to_owned(), name.trim().to_owned());
+        }
+    }
+    found
+}
+
+pub(super) fn store_version_names(
+    dir: &Path,
+    names: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    let mut text = String::from("v1\n");
+    for (id, name) in names {
+        if id.is_empty() || name.trim().is_empty() {
+            continue;
+        }
+        text.push_str(&one_line(id));
+        text.push('\t');
+        text.push_str(&one_line(name));
+        text.push('\n');
+    }
+    fs::write(dir.join("version_names"), text)
+        .map_err(|_| "could not write the version names".to_owned())
+}
+
 /// How far this computer has read each conversation. Not sealed. Not sent.
 pub(super) fn load_seen(dir: &Path) -> Vec<(String, usize)> {
     let Ok(text) = fs::read_to_string(dir.join("seen")) else {
