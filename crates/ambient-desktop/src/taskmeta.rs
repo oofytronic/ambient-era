@@ -118,24 +118,21 @@ pub(crate) fn inline_tags(words: &str) -> Vec<String> {
     found
 }
 
-/// The words with `#tag` put on the end, or, if the words already have it, taken out. The rest
-/// of the words are kept as they were, and the comparison ignores case.
-pub(crate) fn toggle_tag(words: &str, tag: &str) -> String {
-    let marked = format!("#{tag}");
-    let has = words
-        .split_whitespace()
-        .any(|word| word.eq_ignore_ascii_case(&marked));
-    if has {
-        words
-            .split_whitespace()
-            .filter(|word| !word.eq_ignore_ascii_case(&marked))
-            .collect::<Vec<_>>()
-            .join(" ")
-    } else if words.trim().is_empty() {
-        marked
-    } else {
-        format!("{} {marked}", words.trim())
+/// The words with every tag taken out, and the gaps between what is left closed. Words with no
+/// tag are given back as they were.
+pub(crate) fn strip_tags(words: &str) -> String {
+    let tags = inline_tags(words);
+    if tags.is_empty() {
+        return words.trim().to_owned();
     }
+    words
+        .split_whitespace()
+        .filter(|word| {
+            word.strip_prefix('#')
+                .is_none_or(|tag| !tags.iter().any(|have| have.eq_ignore_ascii_case(tag)))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What was found in a typed line.
@@ -777,7 +774,7 @@ mod tests {
 
 #[cfg(test)]
 mod tag_tests {
-    use super::{inline_tags, toggle_tag};
+    use super::{inline_tags, strip_tags};
 
     #[test]
     fn a_tag_is_a_hash_and_a_path_and_a_number_is_not_one() {
@@ -789,11 +786,13 @@ mod tag_tests {
     }
 
     #[test]
-    fn toggling_a_tag_puts_it_on_the_end_or_takes_it_out_and_keeps_the_rest() {
-        let on = toggle_tag("fix the build", "business/tech");
-        assert_eq!(on, "fix the build #business/tech");
-        assert_eq!(toggle_tag(&on, "Business/Tech"), "fix the build");
-        assert_eq!(toggle_tag("", "home"), "#home");
+    fn stripping_takes_the_tags_out_and_leaves_the_title() {
+        assert_eq!(
+            strip_tags("fix the build #business/tech #home"),
+            "fix the build"
+        );
+        assert_eq!(strip_tags("call #12 back"), "call #12 back");
+        assert_eq!(strip_tags("  plain  "), "plain");
     }
 }
 

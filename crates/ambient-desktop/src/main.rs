@@ -373,6 +373,8 @@ struct App {
     cal_slot: Option<u32>,
     /// The card for adding a task on a day is up.
     cal_pop: bool,
+    /// What is typed in the field that adds a group to the picked task.
+    task_tag_draft: String,
     cal_mini: Option<(i32, u32)>,
     /// The right-press menu, while it is open.
     context: Option<context::Open>,
@@ -869,7 +871,14 @@ enum Message {
         line: usize,
         priority: Option<taskmeta::Priority>,
     },
-    /// Put a tag on a task's words, or take it off.
+    /// What is typed in the field that adds a group to the picked task.
+    TaskTagDraft(String),
+    /// Add the typed group to the task.
+    TaskTagAdd {
+        id: String,
+        line: usize,
+    },
+    /// Put a group on a task, or take it off.
     ToggleTaskTag {
         id: String,
         line: usize,
@@ -1190,8 +1199,10 @@ enum TaskView {
     /// Not done, and no due date.
     NoDate,
     Done,
-    /// The tasks in the notes of a group, by its key.
+    /// The tasks with this group written on them, by its key: the groups of the Tasks tab.
     Group(String),
+    /// The tasks in the notes of a notes group, by its key.
+    NoteGroup(String),
     /// The tasks in one note.
     Note(String),
 }
@@ -1616,6 +1627,7 @@ impl App {
             cal_draft: String::new(),
             cal_slot: None,
             cal_pop: false,
+            task_tag_draft: String::new(),
             cal_mini: None,
             context: None,
             subtask_for: None,
@@ -3188,8 +3200,44 @@ impl App {
                     parts.priority = priority.or(parts.priority);
                 })
             }
+            Message::TaskTagDraft(text) => {
+                self.task_tag_draft = text;
+                Task::none()
+            }
+            Message::TaskTagAdd { id, line } => {
+                let typed = self
+                    .task_tag_draft
+                    .trim()
+                    .trim_start_matches('#')
+                    .to_owned();
+                let Some(tag) = taskmeta::inline_tags(&format!("#{typed}"))
+                    .into_iter()
+                    .next()
+                else {
+                    self.say("A group is letters and numbers, and a slash for a group inside one.");
+                    return Task::none();
+                };
+                self.task_tag_draft.clear();
+                self.edit_task_label(&id, line, |parts| {
+                    if !parts
+                        .tags
+                        .iter()
+                        .any(|have| have.eq_ignore_ascii_case(&tag))
+                    {
+                        parts.tags.push(tag);
+                    }
+                })
+            }
             Message::ToggleTaskTag { id, line, tag } => self.edit_task_label(&id, line, |parts| {
-                parts.words = taskmeta::toggle_tag(&parts.words, &tag);
+                if parts
+                    .tags
+                    .iter()
+                    .any(|have| have.eq_ignore_ascii_case(&tag))
+                {
+                    parts.tags.retain(|have| !have.eq_ignore_ascii_case(&tag));
+                } else {
+                    parts.tags.push(tag);
+                }
             }),
             Message::SetTaskPriority { id, line, priority } => {
                 self.edit_task_label(&id, line, |parts| parts.priority = priority)
@@ -4380,7 +4428,10 @@ impl App {
                 .filter(|task| {
                     self.in_view(task, view)
                         && if *view == TaskView::Open
-                            || matches!(view, TaskView::Group(_) | TaskView::Note(_))
+                            || matches!(
+                                view,
+                                TaskView::Group(_) | TaskView::NoteGroup(_) | TaskView::Note(_)
+                            )
                         {
                             !task.done
                         } else {
@@ -4409,11 +4460,11 @@ impl App {
             let n = count(&view);
             panel = panel.push(self.task_view_row(name, n, 0, view));
         }
-        // Groups: every group a note with a task is in, and every group that contains it.
+        // Groups: the groups written on tasks, and every group that contains one.
         let mut groups: BTreeMap<String, (String, usize, std::collections::BTreeSet<usize>)> =
             BTreeMap::new();
         for (index, task) in self.tasks.iter().enumerate() {
-            for tag in &self.task_tags(task) {
+            for tag in &markdown::task_tags(&task.text) {
                 let parts = tag_path(tag);
                 for at in 0..parts.len() {
                     let key = group_key(parts.get(..=at).unwrap_or(&[]));
@@ -4441,28 +4492,58 @@ impl App {
                 ));
             }
         }
-        // Notes: every note that has a task, with how many are still open.
-        let mut notes: Vec<(String, String, usize)> = Vec::new();
-        for task in &self.tasks {
-            if let Some(found) = notes.iter_mut().find(|(id, _, _)| *id == task.note_id) {
-                found.2 += usize::from(!task.done);
-            } else {
-                let title = if task.note_title.is_empty() {
-                    "Untitled".to_owned()
-                } else {
-                    task.note_title.clone()
-                };
-                notes.push((task.note_id.clone(), title, usize::from(!task.done)));
-            }
-        }
-        notes.sort_by(|a, b| natural_cmp(&a.1, &b.1));
+        let notes = self.task_note_rows();
         if !notes.is_empty() {
             panel = panel.push(space().height(10)).push(label("Notes"));
-            for (id, title, open) in notes {
-                panel = panel.push(self.task_view_row(&title, open, 0, TaskView::Note(id)));
+            for row in notes {
+                panel = panel.push(row);
             }
         }
         panel
+    }
+
+    /// Every note that has a task, in the groups the Notes tab puts them in, with how many tasks
+    /// are still open in each.
+    fn task_note_rows(&self) -> Vec<Element<'_, Message>> {
+        let with_tasks: Vec<NoteSummary> = self
+            .catalog
+            .iter()
+            .filter(|note| self.tasks.iter().any(|task| task.note_id == note.id))
+            .cloned()
+            .collect();
+        let open_in = |id: &str| {
+            self.tasks
+                .iter()
+                .filter(|task| task.note_id == id && !task.done)
+                .count()
+        };
+        let mut rows = Vec::new();
+        for line in group_outline(&with_tasks, &BTreeSet::new(), &BTreeMap::new()) {
+            match line {
+                ListLine::Group {
+                    path, name, depth, ..
+                } => {
+                    let open = self.open_tasks_in_group(&path);
+                    rows.push(self.task_view_row(&name, open, depth, TaskView::NoteGroup(path)));
+                }
+                ListLine::Note { index, depth, .. } => {
+                    if let Some(note) = with_tasks.get(index) {
+                        let title = if note.title.is_empty() {
+                            "Untitled".to_owned()
+                        } else {
+                            note.title.clone()
+                        };
+                        rows.push(self.task_view_row(
+                            &title,
+                            open_in(&note.id),
+                            depth,
+                            TaskView::Note(note.id.clone()),
+                        ));
+                    }
+                }
+            }
+        }
+        rows
     }
 
     /// What day and time it is, and in which zone, so that no date on the page is read against a
@@ -4710,7 +4791,7 @@ impl App {
         };
         let tasks = Message::Chain(vec![
             Message::ShowTaskMode(TaskMode::List),
-            Message::ShowTaskView(TaskView::Group(tag.to_owned())),
+            Message::ShowTaskView(TaskView::NoteGroup(tag.to_owned())),
         ]);
         let heading = |words: &'static str| text(words).size(11).color(ink.muted);
         column![
@@ -5320,9 +5401,10 @@ impl App {
                     TaskView::Today => {
                         !self.hide_done && self.done_on.get(&done_key(task)) == Some(&today)
                     }
-                    TaskView::Open | TaskView::Group(_) | TaskView::Note(_) => {
-                        self.in_view(task, view) && !self.hide_done
-                    }
+                    TaskView::Open
+                    | TaskView::Group(_)
+                    | TaskView::NoteGroup(_)
+                    | TaskView::Note(_) => self.in_view(task, view) && !self.hide_done,
                     TaskView::Done => self.in_view(task, view),
                     _ => false,
                 }
@@ -5548,7 +5630,7 @@ impl App {
             TaskView::NoDate => "Nothing without a date.".to_owned(),
             TaskView::Done => "Nothing done.".to_owned(),
             TaskView::Open => "Nothing to do.".to_owned(),
-            TaskView::Group(name) => format!("Nothing in {name}."),
+            TaskView::Group(name) | TaskView::NoteGroup(name) => format!("Nothing in {name}."),
             TaskView::Note(_) => "Nothing in this note.".to_owned(),
         }
     }
@@ -5692,22 +5774,14 @@ impl App {
             TaskView::Overdue => !task.done && state == Some(due::State::Late),
             TaskView::Upcoming => !task.done && state == Some(due::State::Later),
             TaskView::NoDate => !task.done && state.is_none(),
-            TaskView::Group(key) => in_group(&self.task_tags(task), key),
+            TaskView::Group(key) => in_group(&markdown::task_tags(&task.text), key),
+            TaskView::NoteGroup(key) => self
+                .catalog
+                .iter()
+                .find(|note| note.id == task.note_id)
+                .is_some_and(|note| in_group(&note.tags, key)),
             TaskView::Note(id) => task.note_id == *id,
         }
-    }
-
-    /// The tags a task is under: the tags of its note, and any written in its own words. The
-    /// views group by these, so a task can be sorted into a group its note is not in.
-    fn task_tags(&self, task: &TaskRow) -> Vec<String> {
-        let mut tags = self
-            .catalog
-            .iter()
-            .find(|note| note.id == task.note_id)
-            .map(|note| note.tags.clone())
-            .unwrap_or_default();
-        tags.extend(taskmeta::inline_tags(&markdown::task_words(&task.text)));
-        tags
     }
 
     /// Search, hide done, clear done, and the Tasks note, in a row over the list.
@@ -6097,6 +6171,13 @@ impl App {
             TaskView::NoDate => "No date".to_owned(),
             TaskView::Done => "Done".to_owned(),
             TaskView::Group(key) => self
+                .tasks
+                .iter()
+                .flat_map(|task| markdown::task_tags(&task.text))
+                .find(|tag| group_key(&tag_path(tag)) == *key)
+                .and_then(|tag| tag_path(&tag).last().map(|last| (*last).to_owned()))
+                .unwrap_or_else(|| key.clone()),
+            TaskView::NoteGroup(key) => self
                 .catalog
                 .iter()
                 .flat_map(|note| note.tags.iter())
@@ -6848,6 +6929,7 @@ impl App {
         let mut parts = match self.quick_reading(&typed) {
             Some(read) => LabelParts {
                 words: read.words,
+                tags: Vec::new(),
                 priority: read.priority,
                 due: read.due,
                 marks: Vec::new(),
@@ -6892,6 +6974,10 @@ impl App {
         let (words, typed_priority) = taskmeta::split_priority(&typed);
         let label = LabelParts {
             words,
+            tags: before
+                .as_ref()
+                .map(|parts| parts.tags.clone())
+                .unwrap_or_default(),
             priority: typed_priority.or(before.as_ref().and_then(|parts| parts.priority)),
             due,
             marks: before.map(|parts| parts.marks).unwrap_or_default(),
@@ -18025,6 +18111,8 @@ const NOTE_FACTS: &[(&str, &str)] = &[
 /// one order: the words, the priority token, the due moment, then any note citations.
 struct LabelParts {
     words: String,
+    /// The groups, written after the words as `#group` and not shown in the title.
+    tags: Vec<String>,
     priority: Option<taskmeta::Priority>,
     due: Option<due::Due>,
     marks: Vec<String>,
@@ -18034,6 +18122,7 @@ impl LabelParts {
     fn of(label: &str) -> Self {
         Self {
             words: markdown::task_words(label),
+            tags: markdown::task_tags(label),
             priority: markdown::task_priority(label),
             due: due::Due::of(&markdown::without_cites(label)),
             marks: markdown::cite_marks(label),
@@ -18041,8 +18130,23 @@ impl LabelParts {
     }
 
     fn label(&self) -> String {
+        // A tag typed into the words is moved to the groups, so the words are the title only.
+        let mut tags = self.tags.clone();
+        for tag in taskmeta::inline_tags(&self.words) {
+            if !tags.iter().any(|have| have.eq_ignore_ascii_case(&tag)) {
+                tags.push(tag);
+            }
+        }
+        let mut words = taskmeta::strip_tags(&self.words);
+        for tag in &tags {
+            if !words.is_empty() {
+                words.push(' ');
+            }
+            words.push('#');
+            words.push_str(tag);
+        }
         let mut label = due::Due::write(
-            &taskmeta::with_priority(&self.words, self.priority),
+            &taskmeta::with_priority(&words, self.priority),
             self.due.as_ref(),
         );
         for mark in &self.marks {
@@ -22383,7 +22487,7 @@ mod app_tests {
     }
 
     #[test]
-    fn a_tag_in_a_tasks_words_puts_it_in_that_group_without_its_note_being_there() {
+    fn a_group_written_on_a_task_is_a_task_group_and_not_part_of_its_title() {
         use super::TaskView;
         let _turn = one_at_a_time();
         let dir = folder("task-inline-tags");
@@ -22396,17 +22500,33 @@ mod app_tests {
             task_row("home", 0, false, "pay a bill #Business/General !2"),
             task_row("home", 1, false, "call #12 back"),
         ];
-        let ids = |app: &App, key: &str| -> Vec<String> {
+        let ids = |app: &App, view: TaskView| -> Vec<String> {
             app.tasks
                 .iter()
-                .filter(|task| app.in_view(task, &TaskView::Group(key.to_owned())))
+                .filter(|task| app.in_view(task, &view))
                 .map(|task| format!("{}{}", task.note_id, task.line))
                 .collect()
         };
-        assert_eq!(ids(&app, "business"), ["biz0", "biz1", "home0"]);
-        assert_eq!(ids(&app, "business/tech"), ["biz1"]);
-        assert_eq!(ids(&app, "business/general"), ["home0"]);
-        assert!(ids(&app, "12").is_empty(), "a number is not a tag");
+        let group = |key: &str| TaskView::Group(key.to_owned());
+        // The Tasks groups are only what is written on tasks.
+        assert_eq!(ids(&app, group("business")), ["biz1", "home0"]);
+        assert_eq!(ids(&app, group("business/tech")), ["biz1"]);
+        assert_eq!(ids(&app, group("business/general")), ["home0"]);
+        assert!(ids(&app, group("12")).is_empty(), "a number is not a tag");
+        // The notes' groups are the notes' own, and have the note's tasks.
+        assert_eq!(
+            ids(&app, TaskView::NoteGroup("business".to_owned())),
+            ["biz0", "biz1"]
+        );
+        // The title never shows the group.
+        assert_eq!(
+            super::markdown::task_words("fix the build #business/tech !2"),
+            "fix the build"
+        );
+        // Editing the title keeps the group, and a group typed into the words is moved to it.
+        let mut parts = super::LabelParts::of("fix the build #business/tech !2");
+        parts.words = "fix the build now #ops".to_owned();
+        assert_eq!(parts.label(), "fix the build now #business/tech #ops !2");
         drop(app.view());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -22454,15 +22574,19 @@ mod app_tests {
         assert_eq!(ids(&app, &TaskView::Done), ["home2"]);
         assert_eq!(ids(&app, &TaskView::Note("home".to_owned())).len(), 4);
         assert_eq!(
-            ids(&app, &TaskView::Group("novel".to_owned())),
+            ids(&app, &TaskView::NoteGroup("novel".to_owned())),
             ["plan0", "plan1", "plan2"],
             "a group has the tasks of its notes, and so does the group above it"
         );
         assert_eq!(
-            ids(&app, &TaskView::Group("novel/part 1".to_owned())).len(),
+            ids(&app, &TaskView::NoteGroup("novel/part 1".to_owned())).len(),
             3
         );
-        assert!(ids(&app, &TaskView::Group("other".to_owned())).is_empty());
+        assert!(ids(&app, &TaskView::NoteGroup("other".to_owned())).is_empty());
+        assert!(
+            ids(&app, &TaskView::Group("novel".to_owned())).is_empty(),
+            "a note's group is not a group written on a task"
+        );
         for view in [
             TaskView::Open,
             TaskView::Today,
@@ -22470,6 +22594,7 @@ mod app_tests {
             TaskView::Upcoming,
             TaskView::NoDate,
             TaskView::Done,
+            TaskView::NoteGroup("novel".to_owned()),
             TaskView::Group("novel".to_owned()),
             TaskView::Note("home".to_owned()),
         ] {

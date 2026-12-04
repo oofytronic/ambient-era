@@ -2378,7 +2378,16 @@ pub(super) fn move_task_line(body: &str, line_index: usize, up: bool) -> Option<
 
 /// The label without its due day, time, and repeat, or a note citation.
 pub(super) fn task_words(label: &str) -> String {
-    crate::taskmeta::split_priority(crate::due::Due::split(&without_cites(label)).0).0
+    crate::taskmeta::strip_tags(
+        &crate::taskmeta::split_priority(crate::due::Due::split(&without_cites(label)).0).0,
+    )
+}
+
+/// The groups a task is in, from the `#tag` words in its line. They are not part of its title.
+pub(super) fn task_tags(label: &str) -> Vec<String> {
+    crate::taskmeta::inline_tags(
+        &crate::taskmeta::split_priority(crate::due::Due::split(&without_cites(label)).0).0,
+    )
 }
 
 /// How much the task matters, from a `!1`, `!2`, or `!3` among its words.

@@ -174,10 +174,6 @@ The synopsis and status are the third dropdown in the note's bar (`MetaMenu::Abo
 
 A free place in the calendar (`free_place` in `calendar.rs`) sends `CalSlot { day, minutes }`, with `None` for the all-day row. That sets `cal_pop`, and `modal()` draws `cal_pop_card`: the day and time are chosen with `CalPopDay` and `CalPopTime`, and `CalAdd` is the same function as before, so a time or a repeat in the typed words wins. `cal_pop` is cleared by `CloseOverlays` and by a successful add, and `overlay_open` includes it so Escape reaches it. Do not put a second add field back at the top of the timeline.
 
-## Tags written in a task
+## Groups written on a task
 
-`taskmeta::inline_tags` reads `#tag` words from a task's words and `toggle_tag` puts one on or takes it off. `App::task_tags` is the note's tags and those, and `in_view` for `TaskView::Group` and the Groups list in the left panel use it, so grouping is the view's job. The words keep the tag. Do not add a second tag list for tasks. See ADR-0008.
-
-## Reactions
-
-`ambient_cli::react_in` and `reaction_message` make the hidden `%%ambient-react: <event id> <mark> on|off%%` message, and `chat_snap` folds those into `ChatMessage::reactions` and drops them from the text and the list of messages. The window sends one through `Job::Send`, so a failed send must not become a draft (`SendFailed` checks the prefix). `Target::Bubble` carries the message id. See ADR-0009. Do not show these lines anywhere as messages.
+`taskmeta::inline_tags` reads `#group` words from a task line, `strip_tags` takes them out, and `markdown::task_words` (the title everywhere) has them stripped while `markdown::task_tags` reads them. `LabelParts` carries `tags` separately from `words` and writes them after the words, so editing a title never drops them. `TaskView::Group` is only the groups written on tasks, and `TaskView::NoteGroup` is a notes group's tasks, shown in the Notes section by `task_note_rows` with `group_outline`. Do not make a note's tags count as a task's groups, and do not show the `#` in a title. See ADR-0008.

@@ -196,17 +196,10 @@ impl App {
     /// note being in it.
     fn tag_block<'a>(&'a self, task: &'a TaskRow, muted: Color) -> Element<'a, Message> {
         let (id, line) = (task.note_id.clone(), task.line);
-        let own = super::taskmeta::inline_tags(&markdown::task_words(&task.text));
+        let own = markdown::task_tags(&task.text);
         let mut known: Vec<String> = Vec::new();
-        for note in &self.catalog {
-            for tag in &note.tags {
-                known.push(tag.clone());
-            }
-        }
         for each in &self.tasks {
-            known.extend(super::taskmeta::inline_tags(&markdown::task_words(
-                &each.text,
-            )));
+            known.extend(markdown::task_tags(&each.text));
         }
         known.sort_by_key(|tag| tag.to_lowercase());
         known.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
@@ -232,12 +225,24 @@ impl App {
         {
             chips = chips.push(chip(tag, false));
         }
+        let add = Message::TaskTagAdd {
+            id: task.note_id.clone(),
+            line: task.line,
+        };
         column![
-            caption("Tags", muted),
+            caption("Groups", muted),
             chips.wrap().vertical_spacing(6),
-            text("Or write #tag, or #group/part, in the words.")
-                .size(12)
-                .color(muted),
+            row![
+                text_input("Add a group, like work/tech", &self.task_tag_draft)
+                    .on_input(Message::TaskTagDraft)
+                    .on_submit(add.clone())
+                    .padding([6, 8])
+                    .size(13)
+                    .width(Fill),
+                ghost_label("Add", add),
+            ]
+            .spacing(6)
+            .align_y(iced::Alignment::Center),
         ]
         .spacing(6)
         .into()
