@@ -244,8 +244,8 @@ Measured on 2026-11-19 and 2026-11-20. See the numbers in the session record.
 
 ## Synopsis, status, the board, and the outline, what is not done
 
-- **A synopsis is one line, up to 300 characters,** typed in the note's panel. It is not edited on the card or in the outline. A status is one of five words from the panel. A note that has another word, written by hand into its hidden line, keeps it and shows it, but the window cannot set one.
-- **The board and the outline are not dragged.** The order is the one set by hand in the list, then by title. A card cannot be moved, and there are no labels or colors.
+- **A synopsis is one line, up to 300 characters,** typed in the note's panel or on its card on the board. It is not edited in the outline. A status is one of five words from the panel. A note that has another word, written by hand into its hidden line, keeps it and shows it, but the window cannot set one.
+- **A card or a row is moved by its handle,** and the order is the one the list uses. It lands beside the one the pointer is over, and a card cannot be dropped after the last one or in another group. There are no labels or colors. Nothing was seen in a real window.
 - **A target is for a group, not for a day.** There is no session target, and nothing counts the words written today. A target is kept on this computer and does not follow the group to a second one.
 - **A group's words are the notes in it and in the groups inside it,** counted from the newest version of each, not including a group's own hidden note. A note with two versions counts the first.
 - **No Scrivenings.** Reading a group is one note after another, and writing is still one note at a time.

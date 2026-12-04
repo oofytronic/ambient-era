@@ -5,12 +5,13 @@
 //! many words the group is meant to come to, and that stays on this computer, like the order of
 //! the notes by hand. Nothing in a group view is a record.
 
-use iced::widget::{button, column, container, row, space, text, text_input};
+use iced::widget::{button, column, container, mouse_area, row, space, text, text_input};
 use iced::{Element, Fill, Length, Theme};
 
 use super::{
-    App, Message, NoteSummary, STATUSES, card_style, field_style, ghost_label, group_key, hairline,
-    in_group, is_foundation_note, list_row, natural_cmp, serif, tag_path, vscroll,
+    App, Message, Mini, NoteSummary, STATUSES, card_style, drop_bar, field_style, ghost_label,
+    group_key, hairline, in_group, is_foundation_note, list_row, mini_handle, natural_cmp, serif,
+    tag_path, vscroll,
 };
 
 /// How a group is laid out.
@@ -232,6 +233,65 @@ impl App {
             .into()
     }
 
+    /// The handle on a card or a row. Pressing it starts moving the note among the others.
+    fn page_grip(&self, id: &str) -> Element<'static, Message> {
+        let group = self
+            .tag
+            .as_ref()
+            .map(|tag| group_key(&tag_path(tag)))
+            .unwrap_or_default();
+        mouse_area(
+            container(
+                iced::widget::image(mini_handle(Mini::Grip, self.is_dark()))
+                    .width(16)
+                    .height(16),
+            )
+            .padding(3),
+        )
+        .on_press(Message::DragStartPage {
+            group,
+            id: id.to_owned(),
+        })
+        .interaction(iced::mouse::Interaction::Grab)
+        .into()
+    }
+
+    /// Whether the note being moved would land beside this one.
+    fn landing_on(&self, id: &str) -> bool {
+        self.list_drag
+            .as_ref()
+            .is_some_and(|drag| drag.page && drag.over.as_deref() == Some(id) && drag.id != id)
+    }
+
+    /// The synopsis on a card: its words, which start being written when they are pressed, or
+    /// the field they are written in.
+    fn card_synopsis(&self, note: &NoteSummary) -> Element<'_, Message> {
+        let ink = self.ink();
+        if let Some((id, draft)) = &self.card_edit
+            && *id == note.id
+        {
+            return text_input("What happens in this note", draft)
+                .id(iced::widget::Id::new("card-synopsis"))
+                .on_input(Message::CardSynopsis)
+                .on_submit(Message::CardSynopsisDone)
+                .padding([4, 6])
+                .size(12)
+                .style(field_style)
+                .into();
+        }
+        let words: Element<'_, Message> = if note.synopsis.is_empty() {
+            text("Add a synopsis").size(12).color(ink.muted).into()
+        } else {
+            text(note.synopsis.clone()).size(12).into()
+        };
+        button(container(words).width(Fill))
+            .padding(0)
+            .width(Fill)
+            .on_press(Message::CardSynopsisStart(note.id.clone()))
+            .style(list_row(false))
+            .into()
+    }
+
     fn card(&self, note: &NoteSummary) -> Element<'_, Message> {
         let ink = self.ink();
         let title = if note.title.is_empty() {
@@ -239,30 +299,22 @@ impl App {
         } else {
             note.title.clone()
         };
-        let synopsis: Element<'_, Message> = if note.synopsis.is_empty() {
-            text("No synopsis yet.").size(12).color(ink.muted).into()
-        } else {
-            text(note.synopsis.clone()).size(12).into()
-        };
         let status = if note.status.is_empty() {
             "No status".to_owned()
         } else {
             note.status.clone()
         };
-        let face = button(
-            column![text(title).font(serif()).size(16), synopsis]
-                .spacing(6)
-                .width(Fill)
-                .height(Fill),
-        )
-        .padding(0)
-        .width(Fill)
-        .height(Length::Fixed(110.0))
-        .on_press(Message::Select(note.id.clone()))
-        .style(list_row(false));
-        container(
+        let face = button(text(title).font(serif()).size(16).width(Fill))
+            .padding(0)
+            .width(Fill)
+            .on_press(Message::Select(note.id.clone()))
+            .style(list_row(false));
+        let card = container(
             column![
-                face,
+                row![face, self.page_grip(&note.id)].align_y(iced::Alignment::Start),
+                container(self.card_synopsis(note))
+                    .width(Fill)
+                    .height(Length::Fixed(78.0)),
                 hairline(),
                 row![
                     button(text(status).size(12))
@@ -280,8 +332,15 @@ impl App {
         )
         .padding(12)
         .width(Length::Fixed(CARD))
-        .style(card_style)
-        .into()
+        .style(card_style);
+        let hit = mouse_area(card)
+            .on_enter(Message::RowHover(note.id.clone(), true))
+            .on_exit(Message::RowHover(note.id.clone(), false));
+        // While a card is being moved, a bar over the one it would land beside shows the place.
+        if self.landing_on(&note.id) {
+            return column![drop_bar(), hit].spacing(4).into();
+        }
+        hit.into()
     }
 
     /// One row for each note, with the title, the synopsis, the status, the words, and when it
@@ -319,24 +378,29 @@ impl App {
                 .modified
                 .map(|at| super::clock::when(Some(at), &tz, now).day)
                 .unwrap_or_default();
-            table = table.push(
-                button(cells(
-                    if note.title.is_empty() {
-                        "Untitled".to_owned()
-                    } else {
-                        note.title.clone()
-                    },
-                    note.synopsis.clone(),
-                    note.status.clone(),
-                    thousands(note.words),
-                    changed,
-                    false,
-                ))
-                .width(Fill)
-                .padding([6, 4])
-                .on_press(Message::Select(note.id.clone()))
-                .style(list_row(false)),
-            );
+            let line = button(cells(
+                if note.title.is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    note.title.clone()
+                },
+                note.synopsis.clone(),
+                note.status.clone(),
+                thousands(note.words),
+                changed,
+                false,
+            ))
+            .width(Fill)
+            .padding([6, 4])
+            .on_press(Message::Select(note.id.clone()))
+            .style(list_row(false));
+            let line = mouse_area(row![line, self.page_grip(&note.id)])
+                .on_enter(Message::RowHover(note.id.clone(), true))
+                .on_exit(Message::RowHover(note.id.clone(), false));
+            if self.landing_on(&note.id) {
+                table = table.push(drop_bar());
+            }
+            table = table.push(line);
         }
         vscroll(table).height(Fill).width(Fill).into()
     }
@@ -432,10 +496,60 @@ impl App {
         self.write_note(id, &title, &sealed)
     }
 
+    /// Start writing the synopsis on a card. What was being written on another card is kept first.
+    pub(super) fn start_card_synopsis(&mut self, id: &str) -> iced::Task<Message> {
+        let kept = self.finish_card_synopsis();
+        let current = if self.selected.as_deref() == Some(id) {
+            self.synopsis.clone()
+        } else {
+            self.catalog
+                .iter()
+                .find(|note| note.id == id)
+                .map(|note| note.synopsis.clone())
+                .unwrap_or_default()
+        };
+        self.card_edit = Some((id.to_owned(), current));
+        iced::Task::batch([
+            kept,
+            iced::widget::operation::focus(iced::widget::Id::new("card-synopsis")),
+        ])
+    }
+
+    /// Keep the synopsis written on a card as the synopsis of its note, which is where it is
+    /// read everywhere else, and stop writing it.
+    pub(super) fn finish_card_synopsis(&mut self) -> iced::Task<Message> {
+        let Some((id, words)) = self.card_edit.take() else {
+            return iced::Task::none();
+        };
+        let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+        if self.selected.as_deref() == Some(id.as_str()) {
+            if words != self.synopsis {
+                self.synopsis = words;
+                self.arm_pause();
+            }
+            return iced::Task::none();
+        }
+        let Some((body, conflict, title)) = self.task_source(&id) else {
+            return iced::Task::none();
+        };
+        if conflict {
+            self.say("Two versions. Open it and keep the one you want first.");
+            return iced::Task::none();
+        }
+        let (prose, mut meta) = ambient_cli::split_note_meta(&body);
+        if meta.synopsis == words {
+            return iced::Task::none();
+        }
+        meta.synopsis = words;
+        let sealed = ambient_cli::join_meta(&prose, &meta);
+        self.write_note(&id, &title, &sealed)
+    }
+
     /// Leave the board or the outline.
     pub(super) fn leave_group_view(&mut self) {
         self.group_view = None;
         self.preview = None;
+        self.card_edit = None;
     }
 
     /// Leave the group written as one page.

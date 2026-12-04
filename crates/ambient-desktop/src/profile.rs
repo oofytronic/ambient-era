@@ -197,6 +197,7 @@ impl Writing {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
 pub(super) struct Profile {
     pub device: String,
     pub name: String,
@@ -223,6 +224,8 @@ pub(super) struct Profile {
     pub motion: Motion,
     /// The color the window is accented in.
     pub accent: crate::accent::Accent,
+    /// Whether the Tasks tab hides the tasks that are done.
+    pub hide_done: bool,
     /// Whether, how often, and how many copies of the backup the program makes by itself.
     pub backup_plan: crate::backups::Plan,
     /// Why the last automatic backup could not be made, in a sentence. Empty when nothing is wrong.
@@ -246,6 +249,7 @@ impl Default for Profile {
             writing: Writing::default(),
             motion: Motion::System,
             accent: crate::accent::Accent::Blue,
+            hide_done: false,
             backup_plan: crate::backups::Plan::BY_HAND,
             backup_problem: String::new(),
         }
@@ -262,7 +266,7 @@ pub(super) fn load_profile(dir: &Path) -> Profile {
 pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|_| "could not write settings".to_owned())?;
     let text = format!(
-        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_sealed={}\nbackup_problem={}\nmotion={}\naccent={}\n{}",
+        "v1\ndevice={}\nname={}\nline={}\ntheme={}\nseen={}\nbackup={}\nbackup_at={}\nclock={}\nweek={}\nhome_zone={}\nbackup_auto={}\nbackup_every={}\nbackup_keep={}\nbackup_sealed={}\nbackup_problem={}\nmotion={}\naccent={}\nhide_done={}\n{}",
         one_line(&profile.device),
         one_line(&profile.name),
         one_line(&profile.line),
@@ -288,6 +292,7 @@ pub(super) fn store_profile(dir: &Path, profile: &Profile) -> Result<(), String>
         one_line(&profile.backup_problem),
         profile.motion.as_str(),
         profile.accent.key(),
+        if profile.hide_done { "yes" } else { "no" },
         profile.writing.store(),
     );
     fs::write(dir.join("profile"), text).map_err(|_| "could not write settings".to_owned())
@@ -1177,6 +1182,8 @@ fn parse_profile(text: &str) -> Profile {
                 crate::backups::clamp_keep(value.trim().parse().unwrap_or(5));
         } else if let Some(value) = line.strip_prefix("accent=") {
             profile.accent = crate::accent::Accent::parse(value.trim());
+        } else if let Some(value) = line.strip_prefix("hide_done=") {
+            profile.hide_done = value.trim() == "yes";
         } else if let Some(value) = line.strip_prefix("motion=") {
             profile.motion = Motion::parse(value.trim());
         } else if let Some(value) = line.strip_prefix("backup_problem=") {
@@ -1272,6 +1279,26 @@ mod tests {
         assert_eq!(parse_profile("backup_keep=500\n").backup_plan.keep, 99);
         assert_eq!(parse_profile("backup_keep=many\n").backup_plan.keep, 5);
         assert!(parse_profile("backup_problem=\n").backup_problem.is_empty());
+    }
+
+    #[test]
+    fn hide_done_is_kept_and_an_older_profile_shows_done_tasks() {
+        use super::{Profile, load_profile, parse_profile, store_profile};
+        let chosen = Profile {
+            hide_done: true,
+            ..Profile::default()
+        };
+        let dir = std::env::temp_dir().join(format!("ambient-hide-done-{}", std::process::id()));
+        store_profile(&dir, &chosen).expect("store");
+        assert!(load_profile(&dir).hide_done);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            !parse_profile(
+                "v1
+"
+            )
+            .hide_done
+        );
     }
 
     #[test]

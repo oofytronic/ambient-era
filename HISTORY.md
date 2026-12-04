@@ -4,6 +4,10 @@ A log of meaningful decisions. Newest first. This is not a commit changelog.
 
 When a turn changes direction, scope, or a locked design choice, add an entry here in the same change. Link the ADR or spec that records it. Do not relitigate an entry in a later one; supersede it.
 
+## 2026-12-06 — the board is dragged, a card takes a synopsis, shadows are shallower, Hide done is kept
+
+A card on the board and a row in the outline have a handle. Dragging it onto another puts the note beside that one, and the order is the same one the notes list keeps, for the whole group. Pressing the synopsis on a card writes it in a field, and Enter keeps it in the note's own hidden line, so the note's panel reads the same words. Opening a note or leaving the board also keeps it. The shadow of cards and boxes is smaller and shallower (2px down, 6px blur), and the pass card's likewise. Show done or Hide done on the Tasks tab is kept in the profile and read when the window opens; an older profile shows done tasks as before. No format changed.
+
 ## 2026-12-05 — a note can be a reference list, and its names show in other notes
 
 The owner asked for inner structure that words elsewhere can point at, and to see a Markdown form and a form-first one. A note flagged with the hidden line `%%ambient-entries%%` is a reference list: its headings are entries, `key: value` lines after a heading are fields, and `aliases:` gives other words. A single word that is a name or alias is underlined in notes where the list applies (a list with no tags applies everywhere, otherwise to its groups), and pointing at it shows a card. A panel form edits the same Markdown, so it exports as plain headings. [ADR-0010](docs/adr/0010-a-reference-list-is-headings-in-a-note.md). Multi-word names, `Note#Section` links, rename rewriting, edit-in-card and graph counts are not built. Nothing was seen in a real window; headless screenshots only.

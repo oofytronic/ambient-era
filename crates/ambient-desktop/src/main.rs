@@ -428,6 +428,8 @@ struct App {
     orders: BTreeMap<String, Vec<String>>,
     /// A note being dragged to a new place in its group.
     list_drag: Option<ListDrag>,
+    /// The synopsis being written on a card of the board: the note and what is typed so far.
+    card_edit: Option<(String, String)>,
     /// A selection waiting for a chat to be chosen: its words and the lines it covers.
     send_part: Option<(String, usize, usize)>,
     /// The note whose row the pointer is over, so its delete button shows.
@@ -623,6 +625,12 @@ enum Message {
     SetTarget,
     /// Press the status of a note on the board: the next one.
     CycleStatus(String),
+    /// Start writing the synopsis on a card of the board.
+    CardSynopsisStart(String),
+    /// The synopsis on a card, as typed.
+    CardSynopsis(String),
+    /// Keep the synopsis on the card, and stop writing it.
+    CardSynopsisDone,
     /// The synopsis of the open note, as typed.
     SynopsisChanged(String),
     /// The status of the open note, or none for an empty one.
@@ -832,6 +840,10 @@ enum Message {
     /// Fold or open a group in the list.
     Fold(String),
     /// The grip on a note in a group was pressed: start moving it.
+    DragStartPage {
+        group: String,
+        id: String,
+    },
     DragStart {
         group: String,
         id: String,
@@ -1628,6 +1640,7 @@ impl App {
             send_part: None,
             orders: BTreeMap::new(),
             list_drag: None,
+            card_edit: None,
             folded: BTreeSet::new(),
             pinned: Vec::new(),
             palette: None,
@@ -1760,6 +1773,7 @@ impl App {
         app.writing = saved.writing;
         app.apply_writing();
         app.home_zone.clone_from(&saved.home_zone);
+        app.hide_done = saved.hide_done;
         app.system_dark = profile::system_is_dark();
         app.system_still = profile::system_reduces_motion();
         app.motion = saved.motion;
@@ -1922,8 +1936,9 @@ impl App {
                 Task::none()
             }
             Message::Select(id) | Message::GraphPick(id) => {
+                let kept = self.finish_card_synopsis();
                 self.show_note(&id);
-                Task::none()
+                kept
             }
             Message::NewNote => {
                 self.history_open = false;
@@ -2232,8 +2247,9 @@ impl App {
             }
             Message::ViewGroupNote(path) => self.view_group_note(&path),
             Message::ShowGroupView(view) => {
+                let kept = self.finish_card_synopsis();
                 self.show_group_view(view);
-                Task::none()
+                kept
             }
             Message::ShowGroupEdit(on) => self.show_group_edit(on),
             Message::OpenBeside(id) => {
@@ -2259,6 +2275,14 @@ impl App {
                 Task::none()
             }
             Message::CycleStatus(id) => self.cycle_status(&id),
+            Message::CardSynopsisStart(id) => self.start_card_synopsis(&id),
+            Message::CardSynopsis(words) => {
+                if let Some((_, draft)) = &mut self.card_edit {
+                    *draft = words.chars().take(300).collect();
+                }
+                Task::none()
+            }
+            Message::CardSynopsisDone => self.finish_card_synopsis(),
             Message::SynopsisChanged(words) => {
                 let words: String = words.chars().take(300).collect();
                 if words != self.synopsis {
@@ -3605,11 +3629,21 @@ impl App {
                 self.refresh_graph();
                 Task::none()
             }
+            Message::DragStartPage { group, id } => {
+                self.list_drag = Some(ListDrag {
+                    group,
+                    id,
+                    over: None,
+                    page: true,
+                });
+                Task::none()
+            }
             Message::DragStart { group, id } => {
                 self.list_drag = Some(ListDrag {
                     group,
                     id,
                     over: None,
+                    page: false,
                 });
                 Task::none()
             }
@@ -3909,6 +3943,7 @@ impl App {
             Message::MoveTask { id, line, up } => self.move_listed_task(&id, line, up),
             Message::ToggleDone => {
                 self.hide_done = !self.hide_done;
+                self.persist_profile();
                 Task::none()
             }
             Message::AskClearDone => {
@@ -12650,7 +12685,14 @@ impl App {
         let Some(over) = drag.over else {
             return;
         };
-        let mut members = self.exact_members(&drag.group);
+        let mut members: Vec<(String, String)> = if drag.page {
+            self.group_notes(&drag.group)
+                .iter()
+                .map(|note| (note.id.clone(), note.title.clone()))
+                .collect()
+        } else {
+            self.exact_members(&drag.group)
+        };
         let ids: Vec<String> = members.iter().map(|(id, _)| id.clone()).collect();
         let target = if over == top_of(&drag.group) {
             None
@@ -14397,6 +14439,7 @@ impl App {
             writing: self.writing,
             motion: self.motion,
             accent: self.accent,
+            hide_done: self.hide_done,
         };
         if let Err(err) = profile::store_profile(&self.dir, &profile) {
             self.message = err;
@@ -16216,6 +16259,9 @@ struct ListDrag {
     group: String,
     id: String,
     over: Option<String>,
+    /// Moved on the board or the outline, where the order is of every note in the group and the
+    /// groups inside it, and not of the notes tagged with exactly this group.
+    page: bool,
 }
 
 /// What the pointer reports over a group's name, which is a drop at the top of that group.
@@ -17626,9 +17672,9 @@ fn card_style(theme: &Theme) -> container::Style {
             color: ink.hairline,
         },
         shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
-            offset: iced::Vector::new(0.0, 8.0),
-            blur_radius: 18.0,
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.12),
+            offset: iced::Vector::new(0.0, 2.0),
+            blur_radius: 6.0,
         },
         ..Default::default()
     }
@@ -18993,9 +19039,9 @@ fn pass_face(_theme: &Theme) -> container::Style {
             color: Color::from_rgba(0.96, 0.94, 0.90, 0.14),
         },
         shadow: iced::Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.42),
-            offset: iced::Vector::new(0.0, 16.0),
-            blur_radius: 32.0,
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.24),
+            offset: iced::Vector::new(0.0, 3.0),
+            blur_radius: 8.0,
         },
         ..Default::default()
     }
@@ -21646,6 +21692,67 @@ mod app_tests {
         assert_eq!(cycled.synopsis, "About Chapter 1.", "the synopsis is kept");
         let _ = app.update(Message::Select(ids[0].clone()));
         assert!(app.group_view.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_card_takes_a_synopsis_and_can_be_dragged_to_a_new_place() {
+        use super::group_view::GroupView;
+        let _turn = one_at_a_time();
+        let dir = folder("group-card");
+        let mut app = open_app(&dir);
+        wide(&mut app);
+        let mut ids = Vec::new();
+        for title in ["Chapter 2", "Chapter 1"] {
+            let (id, _) = write_snapshot(
+                &dir,
+                None,
+                title,
+                &ambient_cli::join_meta(
+                    "some words",
+                    &ambient_cli::NoteMeta {
+                        tags: vec!["Legendarium".to_owned()],
+                        status: "To do".to_owned(),
+                        ..ambient_cli::NoteMeta::default()
+                    },
+                ),
+            )
+            .expect("note");
+            ids.push(id);
+        }
+        app.adopt_open_book(Notebook::open(&dir).expect("open"));
+        let _ = app.update(Message::PickTag(Some("legendarium".to_owned())));
+        // A synopsis written on a card goes into that note, where the note itself reads it.
+        let _ = app.update(Message::ShowGroupView(Some(GroupView::Board)));
+        let _ = app.update(Message::CardSynopsisStart(ids[1].clone()));
+        let _ = app.update(Message::CardSynopsis("  Frodo   leaves. ".to_owned()));
+        drop(app.view());
+        let _ = app.update(Message::CardSynopsisDone);
+        settle(&mut app);
+        let written = app.catalog.iter().find(|n| n.id == ids[1]).expect("note");
+        assert_eq!(written.synopsis, "Frodo leaves.");
+        assert_eq!(written.status, "To do", "the status is kept");
+        assert!(app.card_edit.is_none());
+        // A card dragged and dropped beside another puts the note there, for the whole group.
+        let before: Vec<String> = app
+            .group_notes("legendarium")
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
+        let _ = app.update(Message::DragStartPage {
+            group: "legendarium".to_owned(),
+            id: before[0].clone(),
+        });
+        let _ = app.update(Message::RowHover(before[1].clone(), true));
+        drop(app.view());
+        let _ = app.update(Message::SelectStop);
+        let after: Vec<String> = app
+            .group_notes("legendarium")
+            .iter()
+            .map(|n| n.id.clone())
+            .collect();
+        assert_eq!(after, [before[1].clone(), before[0].clone()]);
+        assert!(app.list_drag.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
